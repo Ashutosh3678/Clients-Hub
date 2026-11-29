@@ -37,6 +37,18 @@ async function registerDevice(req, res) {
       : 'Mobile Device';
 
   try {
+    // 0. A deviceId is bound to the account that first registered it. Without
+    // this check another user could re-register a known deviceId and take
+    // over its socket room and pending ciphertext.
+    const existingOwner = await UserDevice.findOne({ deviceId: cleanDeviceId }).select('userId');
+    if (existingOwner && existingOwner.userId.toString() !== String(req.userId)) {
+      return res.status(409).json({
+        success: false,
+        message: 'This device identifier is already registered to another account.',
+        code: 'DEVICE_ID_CONFLICT',
+      });
+    }
+
     // 1. Single-active-device enforcement: find other active devices for this user
     const otherActiveDevices = await UserDevice.find({
       userId: req.userId,

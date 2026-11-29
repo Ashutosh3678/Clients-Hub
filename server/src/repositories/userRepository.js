@@ -133,6 +133,32 @@ async function deleteUserAccount(userId) {
   const Expense = require('../models/Expense');
   const Deliverable = require('../models/Deliverable');
   const { Invoice } = require('../models/Invoice');
+  const UserDevice = require('../models/UserDevice');
+  const DeviceKeyBundle = require('../models/DeviceKeyBundle');
+  const Conversation = require('../models/Conversation');
+  const MessageEnvelope = require('../models/MessageEnvelope');
+
+  // Chat data: the user's devices and keys, their direct conversations and
+  // every ciphertext envelope in them. Sockets are disconnected first so a
+  // deleted account cannot keep receiving relayed messages.
+  try {
+    require('../services/socketService').evictUser(String(userId), 'Account deleted');
+  } catch (_) {}
+  const directConversations = await Conversation.find({ type: 'direct', participants: userId }).select('_id');
+  const directIds = directConversations.map((c) => c._id);
+  await Promise.all([
+    UserDevice.deleteMany({ userId }),
+    DeviceKeyBundle.deleteMany({ userId }),
+    MessageEnvelope.deleteMany({
+      $or: [
+        { conversationId: { $in: directIds } },
+        { senderUserId: userId },
+        { recipientUserId: userId },
+      ],
+    }),
+    Conversation.deleteMany({ _id: { $in: directIds } }),
+    Conversation.updateMany({ type: 'group', participants: userId }, { $pull: { participants: userId } }),
+  ]);
 
   await Promise.all([
     Client.deleteMany({ userId }),

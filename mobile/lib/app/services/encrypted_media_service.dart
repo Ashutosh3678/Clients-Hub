@@ -48,7 +48,7 @@ class EncryptedFilePackage {
 /// - Failed auth tag verification rejects file without exposing plaintext.
 class EncryptedMediaService {
   EncryptedMediaService({http.Client? httpClient})
-      : _httpClient = httpClient ?? http.Client();
+    : _httpClient = httpClient ?? http.Client();
 
   static final EncryptedMediaService instance = EncryptedMediaService();
 
@@ -111,14 +111,18 @@ class EncryptedMediaService {
     if (!allowedMimeTypes.contains(normalizedMime) &&
         !normalizedMime.startsWith('image/') &&
         !normalizedMime.startsWith('video/')) {
-      throw AttachmentMimeValidationException('Unsupported MIME type: $mimeType');
+      throw AttachmentMimeValidationException(
+        'Unsupported MIME type: $mimeType',
+      );
     }
 
     // 2. Generate random 256-bit AES key and 96-bit IV
     final secretKey = await _aesGcm.newSecretKey();
     final secretKeyBytes = await secretKey.extractBytes();
     final rng = Random.secure();
-    final ivBytes = Uint8List.fromList(List.generate(12, (_) => rng.nextInt(256)));
+    final ivBytes = Uint8List.fromList(
+      List.generate(12, (_) => rng.nextInt(256)),
+    );
 
     // 3. Encrypt via AES-GCM
     final secretBox = await _aesGcm.encrypt(
@@ -169,7 +173,9 @@ class EncryptedMediaService {
     required EncryptedAttachment attachment,
   }) async {
     if (ciphertextBytes.length < 16) {
-      throw const AttachmentDecryptionException('Ciphertext payload too short.');
+      throw const AttachmentDecryptionException(
+        'Ciphertext payload too short.',
+      );
     }
 
     // 1. Verify SHA-256 integrity
@@ -202,10 +208,7 @@ class EncryptedMediaService {
 
     // 3. Decrypt and verify MAC tag
     try {
-      final plaintext = await _aesGcm.decrypt(
-        secretBox,
-        secretKey: secretKey,
-      );
+      final plaintext = await _aesGcm.decrypt(secretBox, secretKey: secretKey);
       return Uint8List.fromList(plaintext);
     } catch (e) {
       throw AttachmentDecryptionException('AES-GCM decryption failed: $e');
@@ -253,14 +256,19 @@ class EncryptedMediaService {
         if (url != null && url.isNotEmpty) {
           return url;
         }
+        throw const AttachmentUploadException(
+          'Upload succeeded but the server returned no attachment URL.',
+        );
       }
-      // If server does not have media endpoint in test mode, return local URI
-      return '${ApiConfig.baseUrl}/chat/media/download/$opaqueName';
-    } catch (_) {
-      // In offline/test environments without live media server, generate mock URI
-      final opaqueName =
-          'enc_${DateTime.now().millisecondsSinceEpoch}_${fileName.hashCode.toRadixString(16)}.bin';
-      return 'https://media.clientshub.local/storage/$opaqueName';
+      // Never fabricate a URL: the recipient would get an attachment that
+      // can't be downloaded. Fail so the UI can show a retryable error.
+      throw AttachmentUploadException(
+        'Attachment upload failed: HTTP ${response.statusCode}',
+      );
+    } on AttachmentUploadException {
+      rethrow;
+    } catch (e) {
+      throw AttachmentUploadException('Network error during upload: $e');
     }
   }
 
@@ -309,7 +317,10 @@ class EncryptedMediaService {
 
     // Save to local cache directory
     final Directory targetDir = customTargetDir ?? await _getCacheDirectory();
-    final cleanFileName = attachment.fileName.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final cleanFileName = attachment.fileName.replaceAll(
+      RegExp(r'[^a-zA-Z0-9._-]'),
+      '_',
+    );
     final filePath = '${targetDir.path}${Platform.pathSeparator}$cleanFileName';
     final file = File(filePath);
     await file.writeAsBytes(decryptedBytes, flush: true);
@@ -320,7 +331,9 @@ class EncryptedMediaService {
   Future<Directory> _getCacheDirectory() async {
     try {
       final temp = await getTemporaryDirectory();
-      final mediaDir = Directory('${temp.path}${Platform.pathSeparator}e2ee_media');
+      final mediaDir = Directory(
+        '${temp.path}${Platform.pathSeparator}e2ee_media',
+      );
       if (!mediaDir.existsSync()) {
         mediaDir.createSync(recursive: true);
       }
@@ -349,8 +362,8 @@ class AttachmentSizeExceededException extends AttachmentException {
     required this.actualBytes,
     required this.maxBytes,
   }) : super(
-          'File size ($actualBytes bytes) exceeds maximum permitted limit ($maxBytes bytes).',
-        );
+         'File size ($actualBytes bytes) exceeds maximum permitted limit ($maxBytes bytes).',
+       );
   final int actualBytes;
   final int maxBytes;
 }
@@ -364,8 +377,8 @@ class AttachmentIntegrityException extends AttachmentException {
     required this.expectedSha256,
     required this.actualSha256,
   }) : super(
-          'Ciphertext SHA-256 integrity check failed. Expected: $expectedSha256, got: $actualSha256.',
-        );
+         'Ciphertext SHA-256 integrity check failed. Expected: $expectedSha256, got: $actualSha256.',
+       );
   final String expectedSha256;
   final String actualSha256;
 }
@@ -376,4 +389,8 @@ class AttachmentDecryptionException extends AttachmentException {
 
 class AttachmentDownloadException extends AttachmentException {
   const AttachmentDownloadException(super.message);
+}
+
+class AttachmentUploadException extends AttachmentException {
+  const AttachmentUploadException(super.message);
 }

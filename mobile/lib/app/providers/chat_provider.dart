@@ -63,17 +63,19 @@ class ChatProvider extends ChangeNotifier {
     MessageReportingService? reportService,
     EncryptedNotificationService? notificationService,
     PushTokenRegistrationService? tokenService,
-  })  : _store = store ?? LocalMessageStore(),
-        _verificationService =
-            verificationService ?? IdentityVerificationService.instance,
-        _groupService = groupChatService ??
-            GroupChatService(store: store ?? LocalMessageStore()),
-        _multiDevice = multiDeviceService ?? MultiDeviceService.instance,
-        _mediaService = mediaService ?? EncryptedMediaService.instance,
-        _locationService = locationService ?? EncryptedLocationService.instance,
-        _reportService = reportService ?? MessageReportingService.instance,
-        _notificationService = notificationService ?? EncryptedNotificationService.instance,
-        _tokenService = tokenService ?? PushTokenRegistrationService.instance {
+  }) : _store = store ?? LocalMessageStore(),
+       _verificationService =
+           verificationService ?? IdentityVerificationService.instance,
+       _groupService =
+           groupChatService ??
+           GroupChatService(store: store ?? LocalMessageStore()),
+       _multiDevice = multiDeviceService ?? MultiDeviceService.instance,
+       _mediaService = mediaService ?? EncryptedMediaService.instance,
+       _locationService = locationService ?? EncryptedLocationService.instance,
+       _reportService = reportService ?? MessageReportingService.instance,
+       _notificationService =
+           notificationService ?? EncryptedNotificationService.instance,
+       _tokenService = tokenService ?? PushTokenRegistrationService.instance {
     _transport = transport;
     _initNotifications();
   }
@@ -151,10 +153,13 @@ class ChatProvider extends ChangeNotifier {
     if (token != null && token.isNotEmpty) {
       try {
         final uri = Uri.parse('${ApiConfig.baseUrl}/chat/users/$userId');
-        final res = await http.get(uri, headers: {
-          'Authorization': 'Bearer $token',
-          'Content-Type': 'application/json',
-        });
+        final res = await http.get(
+          uri,
+          headers: {
+            'Authorization': 'Bearer $token',
+            'Content-Type': 'application/json',
+          },
+        );
         if (res.statusCode == 200) {
           final data = jsonDecode(res.body) as Map<String, dynamic>;
           final u = data['user'] as Map<String, dynamic>?;
@@ -162,7 +167,9 @@ class ChatProvider extends ChangeNotifier {
             final studio = u['studioName'] as String? ?? '';
             final owner = u['ownerName'] as String? ?? '';
             final uname = u['username'] as String? ?? '';
-            final name = studio.isNotEmpty ? studio : (owner.isNotEmpty ? owner : uname);
+            final name = studio.isNotEmpty
+                ? studio
+                : (owner.isNotEmpty ? owner : uname);
             if (name.isNotEmpty) {
               setUserDisplayName(userId, name);
               return name;
@@ -188,7 +195,8 @@ class ChatProvider extends ChangeNotifier {
         ? request.location.displayName
         : request.location.name;
 
-    final messageText = '📋 New Requirement Posted!\n\n'
+    final messageText =
+        '📋 New Requirement Posted!\n\n'
         '📌 ${request.title}\n'
         '📍 Location: $locStr\n'
         '📅 Date: ${request.eventDate}${request.eventTime.isNotEmpty ? " at ${request.eventTime}" : ""}\n'
@@ -197,7 +205,8 @@ class ChatProvider extends ChangeNotifier {
         '📝 Details: ${request.description}\n\n'
         'Reply here if you are available and interested!';
 
-    final previewSnippet = '📋 Requirement: ${request.title} (${request.budget.isNotEmpty ? "₹${request.budget}" : locStr})';
+    final previewSnippet =
+        '📋 Requirement: ${request.title} (${request.budget.isNotEmpty ? "₹${request.budget}" : locStr})';
 
     for (final p in photographers) {
       if (p.id == myId || p.id.isEmpty) continue;
@@ -320,7 +329,9 @@ class ChatProvider extends ChangeNotifier {
   String? lastMessagePreview(String conversationId) {
     final preview = _lastMessagePreviews[conversationId];
     if (preview != null && preview.isNotEmpty) return preview;
-    final conv = _conversations.where((c) => c.conversationId == conversationId).firstOrNull;
+    final conv = _conversations
+        .where((c) => c.conversationId == conversationId)
+        .firstOrNull;
     return conv?.lastMessagePreview;
   }
 
@@ -357,15 +368,17 @@ class ChatProvider extends ChangeNotifier {
 
     final userId = auth.user?.id;
     _token = auth.token;
-    final resolvedDeviceId = deviceId ??
-        (userId != null ? '${userId}_d1' : null);
+    final resolvedDeviceId =
+        deviceId ?? (userId != null ? '${userId}_d1' : null);
 
     if (userId == _userId) {
       // Same user — just update token-dependent state if needed.
       return;
     }
 
-    // User switched or logged out — clear all state.
+    // User switched or logged out — close the previous account's socket so
+    // it stops receiving that account's ciphertext, then clear all state.
+    _teardownRealtime();
     _userId = userId;
     _deviceId = resolvedDeviceId;
     _conversations = [];
@@ -395,12 +408,52 @@ class ChatProvider extends ChangeNotifier {
 
   bool _bootstrappingChat = false;
 
+  // Real-time layer owned by this provider.
+  SocketIoChatClient? _socketClient;
+  StreamSubscription<bool>? _connectionSub;
+  StreamSubscription<Map<String, dynamic>>? _sessionTerminatedSub;
+  Future<void>? _syncInFlight;
+
+  /// Closes the socket and transport for the current account.
+  void _teardownRealtime() {
+    _connectionSub?.cancel();
+    _connectionSub = null;
+    _sessionTerminatedSub?.cancel();
+    _sessionTerminatedSub = null;
+    _syncInFlight = null;
+    // Only dispose a transport this provider created in _bootstrapChat; an
+    // injected transport (tests) is owned by the caller.
+    final socketClient = _socketClient;
+    if (socketClient == null) return;
+    _cancelIncomingSubscription();
+    final transport = _transport;
+    _transport = null;
+    _socketClient = null;
+    transport?.dispose();
+    socketClient.dispose();
+  }
+
+  /// Conversation list + offline message catch-up. Coalesces overlapping
+  /// calls (initial connect and a fast reconnect can fire together).
+  Future<void> _syncAfterConnect() {
+    return _syncInFlight ??= () async {
+      try {
+        await syncConversationsFromServer();
+        await syncPendingMessages();
+      } finally {
+        _syncInFlight = null;
+      }
+    }();
+  }
+
   Future<void> _bootstrapChat(String userId, String token) async {
     if (_bootstrappingChat) return;
     _bootstrappingChat = true;
     try {
       // 1. Get or generate persistent unique device ID
-      final deviceId = await KeySyncService.instance.getOrCreateDeviceId(userId);
+      final deviceId = await KeySyncService.instance.getOrCreateDeviceId(
+        userId,
+      );
       _deviceId = deviceId;
 
       // 2. Initialize native Vodozemac crypto engine and load/create account
@@ -420,8 +473,12 @@ class ChatProvider extends ChangeNotifier {
           userId: userId,
           token: token,
           deviceId: deviceId,
-          platform: defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
-          deviceName: defaultTargetPlatform == TargetPlatform.iOS ? 'iPhone' : 'Android Device',
+          platform: defaultTargetPlatform == TargetPlatform.iOS
+              ? 'ios'
+              : 'android',
+          deviceName: defaultTargetPlatform == TargetPlatform.iOS
+              ? 'iPhone'
+              : 'Android Device',
         );
       } catch (e) {
         debugPrint('[ChatProvider] Device registration notice: $e');
@@ -447,6 +504,12 @@ class ChatProvider extends ChangeNotifier {
         );
         await socketClient.connect();
 
+        // The user may have signed out while we were connecting.
+        if (_userId != userId) {
+          socketClient.dispose();
+          return;
+        }
+
         final transport = EncryptedChatTransportService(
           socketClient: socketClient,
           cryptoService: OlmMessageCryptoService.instance,
@@ -454,13 +517,22 @@ class ChatProvider extends ChangeNotifier {
           localUserId: userId,
           localDeviceId: deviceId,
         );
+        _socketClient = socketClient;
         setTransport(transport);
+
+        // Every (re)connect pulls anything that arrived while we were offline.
+        _connectionSub = socketClient.connectionStateStream.listen((connected) {
+          if (connected && _userId == userId) _syncAfterConnect();
+        });
+        _sessionTerminatedSub = socketClient.onSessionTerminated.listen((_) {
+          debugPrint('[ChatProvider] Device session revoked by server.');
+        });
       } catch (e) {
         debugPrint('[ChatProvider] Transport setup notice: $e');
       }
 
-      // 6. Sync conversations from backend
-      await syncConversationsFromServer();
+      // 6. Sync conversations and any undelivered messages from the backend
+      await _syncAfterConnect();
     } catch (e) {
       debugPrint('[ChatProvider] Bootstrap error: $e');
     } finally {
@@ -484,30 +556,39 @@ class ChatProvider extends ChangeNotifier {
     if (token != null) {
       try {
         final uri = Uri.parse('${ApiConfig.baseUrl}/chat/conversations/direct');
-        final response = await http.post(
-          uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-            'x-device-id': ?_deviceId,
-          },
-          body: jsonEncode({'recipientUserId': recipientUserId}),
-        ).timeout(const Duration(seconds: 15));
+        final response = await http
+            .post(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+                'x-device-id': ?_deviceId,
+              },
+              body: jsonEncode({'recipientUserId': recipientUserId}),
+            )
+            .timeout(const Duration(seconds: 15));
 
         if (response.statusCode == 200 || response.statusCode == 201) {
           final body = jsonDecode(response.body) as Map<String, dynamic>;
           final convData = body['conversation'] as Map<String, dynamic>?;
           if (convData != null) {
             final convId = convData['_id']?.toString() ?? '';
-            final participants = convData['participants'] as List<dynamic>? ?? [];
-            final otherUser = participants.firstWhere(
-              (p) => p is Map && p['_id']?.toString() == recipientUserId,
-              orElse: () => null,
-            ) as Map<String, dynamic>?;
+            final participants =
+                convData['participants'] as List<dynamic>? ?? [];
+            final otherUser =
+                participants.firstWhere(
+                      (p) =>
+                          p is Map && p['_id']?.toString() == recipientUserId,
+                      orElse: () => null,
+                    )
+                    as Map<String, dynamic>?;
 
-            final displayName = (otherUser?['studioName'] as String?)?.isNotEmpty == true
+            final displayName =
+                (otherUser?['studioName'] as String?)?.isNotEmpty == true
                 ? otherUser!['studioName'] as String
-                : (otherUser?['username'] as String? ?? fallbackDisplayName ?? 'Photographer');
+                : (otherUser?['username'] as String? ??
+                      fallbackDisplayName ??
+                      'Photographer');
 
             if (convId.isNotEmpty) {
               final localConv = LocalConversation(
@@ -528,7 +609,9 @@ class ChatProvider extends ChangeNotifier {
           }
         }
       } catch (e) {
-        debugPrint('[ChatProvider] getOrCreateDirectConversation remote error: $e');
+        debugPrint(
+          '[ChatProvider] getOrCreateDirectConversation remote error: $e',
+        );
       }
     }
 
@@ -559,14 +642,16 @@ class ChatProvider extends ChangeNotifier {
 
     try {
       final uri = Uri.parse('${ApiConfig.baseUrl}/chat/conversations');
-      final res = await http.get(
-        uri,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-          'x-device-id': ?_deviceId,
-        },
-      ).timeout(const Duration(seconds: 10));
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+              'x-device-id': ?_deviceId,
+            },
+          )
+          .timeout(const Duration(seconds: 10));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
@@ -578,20 +663,25 @@ class ChatProvider extends ChangeNotifier {
           if (convId.isEmpty) continue;
 
           final participants = item['participants'] as List<dynamic>? ?? [];
-          final otherUser = participants.firstWhere(
-            (p) => p is Map && p['_id']?.toString() != userId,
-            orElse: () => null,
-          ) as Map<String, dynamic>?;
+          final otherUser =
+              participants.firstWhere(
+                    (p) => p is Map && p['_id']?.toString() != userId,
+                    orElse: () => null,
+                  )
+                  as Map<String, dynamic>?;
 
           if (otherUser == null) continue;
 
           final remoteUserId = otherUser['_id']?.toString() ?? '';
-          final remoteUsername = (otherUser['studioName'] as String?)?.isNotEmpty == true
+          final remoteUsername =
+              (otherUser['studioName'] as String?)?.isNotEmpty == true
               ? otherUser['studioName'] as String
               : (otherUser['username'] as String? ?? 'User');
 
           final lastMessageAtStr = item['lastMessageAt'] as String?;
-          final lastMessageAt = lastMessageAtStr != null ? DateTime.tryParse(lastMessageAtStr) : null;
+          final lastMessageAt = lastMessageAtStr != null
+              ? DateTime.tryParse(lastMessageAtStr)
+              : null;
 
           final localConv = LocalConversation(
             conversationId: convId,
@@ -624,101 +714,35 @@ class ChatProvider extends ChangeNotifier {
     if (userId == null || token == null || deviceId == null) return;
 
     try {
-      final uri = Uri.parse('${ApiConfig.baseUrl}/chat/conversations/$conversationId/messages');
-      final res = await http.get(
-        uri,
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-          'x-device-id': deviceId,
-        },
-      ).timeout(const Duration(seconds: 10));
+      final uri = Uri.parse(
+        '${ApiConfig.baseUrl}/chat/conversations/$conversationId/messages',
+      );
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+              'x-device-id': deviceId,
+            },
+          )
+          .timeout(const Duration(seconds: 10));
 
       if (res.statusCode == 200) {
         final data = jsonDecode(res.body) as Map<String, dynamic>;
         final messageEnvelopes = data['messages'] as List<dynamic>? ?? [];
 
         bool hasNew = false;
-        for (final raw in messageEnvelopes) {
+        // The API returns newest first; Olm sessions must be ratcheted from
+        // the oldest message (the PreKey message) forward.
+        for (final raw in messageEnvelopes.reversed) {
           if (raw is! Map) continue;
-          final clientMessageId = raw['clientMessageId'] as String? ?? '';
-          if (clientMessageId.isEmpty) continue;
-
-          final existing = await _store.getMessageByClientMessageId(
+          final ingested = await _ingestServerEnvelope(
+            Map<String, dynamic>.from(raw),
             userId: userId,
-            clientMessageId: clientMessageId,
-            loadBody: false,
+            deviceId: deviceId,
           );
-          if (existing != null) continue;
-
-          final senderUserId = raw['senderUserId'] as String? ?? '';
-          final senderDeviceId = raw['senderDeviceId'] as String? ?? '';
-          final recipientUserId = raw['recipientUserId'] as String? ?? '';
-          final olmPayloadMap = raw['olmPayload'] as Map<String, dynamic>?;
-
-          if (olmPayloadMap == null) continue;
-          final messageType = olmPayloadMap['messageType'] as int?;
-          final ciphertext = olmPayloadMap['ciphertext'] as String?;
-          if (messageType == null || ciphertext == null) continue;
-
-          if (recipientUserId == userId) {
-            try {
-              final expectedSession = await OlmMessageCryptoService.instance.getValidSession(
-                currentUserId: userId,
-                currentDeviceId: deviceId,
-                remoteUserId: senderUserId,
-                remoteDeviceId: senderDeviceId,
-              );
-
-              final envelope = OlmCiphertextEnvelope(
-                version: OlmMessageCryptoService.protocolVersion,
-                algorithm: OlmMessageCryptoService.olmAlgorithm,
-                messageType: messageType,
-                ciphertext: ciphertext,
-                sessionId: expectedSession?.sessionId ?? '',
-                senderUserId: senderUserId,
-                senderDeviceId: senderDeviceId,
-                recipientUserId: recipientUserId,
-                recipientDeviceId: deviceId,
-                senderCurve25519Key: raw['senderIdentityKey'] as String? ?? '',
-              );
-
-              final decrypted = await OlmMessageCryptoService.instance.decryptMessage(
-                currentUserId: userId,
-                currentDeviceId: deviceId,
-                envelope: envelope,
-                expectedSenderUserId: senderUserId,
-                expectedSenderDeviceId: senderDeviceId,
-              );
-
-              final serverReceivedAt = raw['serverReceivedAt'] != null
-                  ? DateTime.tryParse(raw['serverReceivedAt'].toString())?.toUtc() ?? DateTime.now().toUtc()
-                  : DateTime.now().toUtc();
-
-              await _store.persistIncomingAfterDecryption(
-                currentUserId: userId,
-                currentDeviceId: deviceId,
-                senderUserId: senderUserId,
-                senderDeviceId: senderDeviceId,
-                conversationId: conversationId,
-                clientMessageId: clientMessageId,
-                serverMessageId: raw['messageId'] as String? ?? '',
-                plaintext: decrypted.plaintext,
-                olmMessageType: messageType,
-                sessionId: decrypted.sessionId,
-                serverReceivedAt: serverReceivedAt,
-              );
-
-              if (_transport != null) {
-                _transport!.emitDeliveryReceipt(
-                  messageId: raw['messageId'] as String? ?? '',
-                );
-              }
-              hasNew = true;
-            } catch (e) {
-              debugPrint('[ChatProvider] Offline decrypt error for $clientMessageId: $e');
-            }
-          }
+          if (ingested) hasNew = true;
         }
 
         if (hasNew) {
@@ -729,6 +753,169 @@ class ChatProvider extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('[ChatProvider] syncMessagesFromServer error: $e');
+    }
+  }
+
+  /// Fetches every envelope addressed to this device that was never
+  /// delivered (sent while we were offline or disconnected), oldest first,
+  /// decrypts and stores them, then acknowledges delivery.
+  Future<void> syncPendingMessages() async {
+    final userId = _userId;
+    final token = _token;
+    final deviceId = _deviceId;
+    if (userId == null || token == null || deviceId == null) return;
+
+    final touchedConversations = <String>{};
+    String? after;
+    try {
+      for (var page = 0; page < 20; page++) {
+        final uri = Uri.parse(
+          '${ApiConfig.baseUrl}/chat/messages/pending',
+        ).replace(queryParameters: {'after': ?after});
+        final res = await http
+            .get(
+              uri,
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+                'x-device-id': deviceId,
+              },
+            )
+            .timeout(const Duration(seconds: 15));
+        if (res.statusCode != 200 || _userId != userId) break;
+
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final envelopes = data['messages'] as List<dynamic>? ?? const [];
+        for (final raw in envelopes) {
+          if (raw is! Map) continue;
+          final map = Map<String, dynamic>.from(raw);
+          after = (map['messageId'] ?? map['id'])?.toString() ?? after;
+          final ingested = await _ingestServerEnvelope(
+            map,
+            userId: userId,
+            deviceId: deviceId,
+          );
+          if (ingested) {
+            touchedConversations.add(map['conversationId']?.toString() ?? '');
+          }
+        }
+        if (data['hasMore'] != true || envelopes.isEmpty) break;
+      }
+    } catch (e) {
+      debugPrint('[ChatProvider] syncPendingMessages error: $e');
+    }
+
+    touchedConversations.remove('');
+    if (touchedConversations.isEmpty || _userId != userId) return;
+    for (final convId in touchedConversations) {
+      _unreadCounts[convId] = (_unreadCounts[convId] ?? 0) + 1;
+      if (_messages.containsKey(convId)) await _reloadMessages(convId);
+    }
+    await _reloadConversationList();
+    notifyListeners();
+  }
+
+  /// Decrypts one server envelope addressed to this device and persists it.
+  /// Returns true when a new message was stored. Duplicates are skipped but
+  /// still acknowledged so the server stops reporting them as pending.
+  Future<bool> _ingestServerEnvelope(
+    Map<String, dynamic> raw, {
+    required String userId,
+    required String deviceId,
+  }) async {
+    final serverMessageId = (raw['messageId'] ?? raw['id'])?.toString() ?? '';
+    final clientMessageId = raw['clientMessageId'] as String? ?? '';
+    final conversationId = raw['conversationId']?.toString() ?? '';
+    final senderUserId = raw['senderUserId'] as String? ?? '';
+    final senderDeviceId = raw['senderDeviceId'] as String? ?? '';
+    final recipientUserId = raw['recipientUserId'] as String? ?? '';
+    final recipientDeviceId = raw['recipientDeviceId'] as String? ?? '';
+    if (clientMessageId.isEmpty || conversationId.isEmpty) return false;
+
+    // Olm ciphertext can only be decrypted by the device it was encrypted for.
+    if (recipientUserId != userId || recipientDeviceId != deviceId) {
+      return false;
+    }
+
+    final existing = await _store.getMessageByClientMessageId(
+      userId: userId,
+      clientMessageId: clientMessageId,
+      loadBody: false,
+    );
+    if (existing != null) {
+      if (serverMessageId.isNotEmpty) {
+        _transport?.emitDeliveryReceipt(messageId: serverMessageId);
+      }
+      return false;
+    }
+
+    final olmPayloadMap = raw['olmPayload'] is Map
+        ? Map<String, dynamic>.from(raw['olmPayload'] as Map)
+        : null;
+    if (olmPayloadMap == null) return false;
+    final messageType = (olmPayloadMap['messageType'] as num?)?.toInt();
+    final ciphertext = olmPayloadMap['ciphertext'] as String?;
+    if (messageType == null || ciphertext == null) return false;
+
+    try {
+      final expectedSession = await OlmMessageCryptoService.instance
+          .getValidSession(
+            currentUserId: userId,
+            currentDeviceId: deviceId,
+            remoteUserId: senderUserId,
+            remoteDeviceId: senderDeviceId,
+          );
+
+      final envelope = OlmCiphertextEnvelope(
+        version: OlmMessageCryptoService.protocolVersion,
+        algorithm: OlmMessageCryptoService.olmAlgorithm,
+        messageType: messageType,
+        ciphertext: ciphertext,
+        sessionId: expectedSession?.sessionId ?? '',
+        senderUserId: senderUserId,
+        senderDeviceId: senderDeviceId,
+        recipientUserId: recipientUserId,
+        recipientDeviceId: deviceId,
+        senderCurve25519Key: raw['senderIdentityKey'] as String? ?? '',
+      );
+
+      final decrypted = await OlmMessageCryptoService.instance.decryptMessage(
+        currentUserId: userId,
+        currentDeviceId: deviceId,
+        envelope: envelope,
+        expectedSenderUserId: senderUserId,
+        expectedSenderDeviceId: senderDeviceId,
+      );
+
+      final serverReceivedAt = raw['serverReceivedAt'] != null
+          ? DateTime.tryParse(raw['serverReceivedAt'].toString())?.toUtc() ??
+                DateTime.now().toUtc()
+          : DateTime.now().toUtc();
+
+      await _store.persistIncomingAfterDecryption(
+        currentUserId: userId,
+        currentDeviceId: deviceId,
+        senderUserId: senderUserId,
+        senderDeviceId: senderDeviceId,
+        conversationId: conversationId,
+        clientMessageId: clientMessageId,
+        serverMessageId: serverMessageId,
+        plaintext: decrypted.plaintext,
+        olmMessageType: messageType,
+        sessionId: decrypted.sessionId,
+        serverReceivedAt: serverReceivedAt,
+      );
+
+      if (serverMessageId.isNotEmpty) {
+        _transport?.emitDeliveryReceipt(messageId: serverMessageId);
+      }
+      return true;
+    } catch (e) {
+      // Left undelivered on the server so a later sync can retry.
+      debugPrint(
+        '[ChatProvider] Offline decrypt error for $clientMessageId: $e',
+      );
+      return false;
     }
   }
 
@@ -794,7 +981,9 @@ class ChatProvider extends ChangeNotifier {
   }
 
   Future<void> _seedLastMessagePreview(
-      String userId, String conversationId) async {
+    String userId,
+    String conversationId,
+  ) async {
     try {
       final msgs = await _store.getConversationMessages(
         userId: userId,
@@ -807,8 +996,11 @@ class ChatProvider extends ChangeNotifier {
           _lastMessagePreviews[conversationId] = last.body;
         }
       } else {
-        final conv = _conversations.where((c) => c.conversationId == conversationId).firstOrNull;
-        if (conv?.lastMessagePreview != null && conv!.lastMessagePreview!.isNotEmpty) {
+        final conv = _conversations
+            .where((c) => c.conversationId == conversationId)
+            .firstOrNull;
+        if (conv?.lastMessagePreview != null &&
+            conv!.lastMessagePreview!.isNotEmpty) {
           _lastMessagePreviews[conversationId] = conv.lastMessagePreview!;
         }
       }
@@ -820,7 +1012,9 @@ class ChatProvider extends ChangeNotifier {
     if (token == null || token.isEmpty) return;
 
     try {
-      final myRequests = await PhotographerRequestService().getMyRequests(token: token);
+      final myRequests = await PhotographerRequestService().getMyRequests(
+        token: token,
+      );
       if (myRequests.isEmpty) return;
       final latest = myRequests.first;
 
@@ -828,7 +1022,8 @@ class ChatProvider extends ChangeNotifier {
           ? latest.location.displayName
           : latest.location.name;
 
-      final messageText = '📋 New Requirement Posted!\n\n'
+      final messageText =
+          '📋 New Requirement Posted!\n\n'
           '📌 ${latest.title}\n'
           '📍 Location: $locStr\n'
           '📅 Date: ${latest.eventDate}${latest.eventTime.isNotEmpty ? " at ${latest.eventTime}" : ""}\n'
@@ -837,7 +1032,8 @@ class ChatProvider extends ChangeNotifier {
           '📝 Details: ${latest.description}\n\n'
           'Reply here if you are available and interested!';
 
-      final previewSnippet = '📋 Requirement: ${latest.title} (${latest.budget.isNotEmpty ? "₹${latest.budget}" : locStr})';
+      final previewSnippet =
+          '📋 Requirement: ${latest.title} (${latest.budget.isNotEmpty ? "₹${latest.budget}" : locStr})';
 
       for (final conv in _conversations) {
         if (conv.isGroup) continue;
@@ -909,7 +1105,8 @@ class ChatProvider extends ChangeNotifier {
       throw StateError('Cannot create group: user is not authenticated.');
     }
 
-    final resolvedGroupId = groupId ??
+    final resolvedGroupId =
+        groupId ??
         'grp_${DateTime.now().millisecondsSinceEpoch}_${name.hashCode.toRadixString(16)}';
 
     final membership = await _groupService.createGroup(
@@ -984,7 +1181,7 @@ class ChatProvider extends ChangeNotifier {
     final url = await _mediaService.uploadCiphertext(
       ciphertextBytes: package.ciphertextBytes,
       fileName: fileName,
-      token: token ?? '',
+      token: token ?? _token ?? '',
     );
 
     final uploadedAttachment = package.attachment.copyWith(
@@ -1080,7 +1277,9 @@ class ChatProvider extends ChangeNotifier {
     if (userId == null || deviceId == null) return;
 
     if (!location.isValid) {
-      throw ArgumentError('Invalid geographic coordinates: ${location.latitude}, ${location.longitude}');
+      throw ArgumentError(
+        'Invalid geographic coordinates: ${location.latitude}, ${location.longitude}',
+      );
     }
 
     // 1. Structure the inner E2EE payload
@@ -1128,8 +1327,8 @@ class ChatProvider extends ChangeNotifier {
     final snippet = replyToMessage.isDeleted
         ? 'This message was deleted'
         : (replyToMessage.body.length > 80
-            ? '${replyToMessage.body.substring(0, 80)}…'
-            : replyToMessage.body);
+              ? '${replyToMessage.body.substring(0, 80)}…'
+              : replyToMessage.body);
 
     final replyRef = QuotedMessageReference(
       messageId: replyToMessage.clientMessageId,
@@ -1216,9 +1415,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   /// Deletes an outgoing message for everyone by propagating an encrypted tombstone.
-  Future<void> deleteMessageForEveryone({
-    required LocalMessage message,
-  }) async {
+  Future<void> deleteMessageForEveryone({required LocalMessage message}) async {
     final userId = _userId;
     if (userId == null) return;
     if (message.direction != MessageDirection.outgoing || message.isDeleted) {
@@ -1264,9 +1461,7 @@ class ChatProvider extends ChangeNotifier {
   }
 
   /// Deletes a message locally for the current user only (no network transmission).
-  Future<void> deleteMessageForMe({
-    required LocalMessage message,
-  }) async {
+  Future<void> deleteMessageForMe({required LocalMessage message}) async {
     final userId = _userId;
     if (userId == null) return;
 
@@ -1395,7 +1590,9 @@ class ChatProvider extends ChangeNotifier {
     }
 
     if (conversationId != null && targetDeviceId != candidateDeviceId) {
-      final conv = _conversations.where((c) => c.conversationId == conversationId).firstOrNull;
+      final conv = _conversations
+          .where((c) => c.conversationId == conversationId)
+          .firstOrNull;
       if (conv != null && conv.remoteDeviceId != targetDeviceId) {
         final updatedConv = conv.copyWith(remoteDeviceId: targetDeviceId);
         await _store.saveConversation(updatedConv);
@@ -1512,7 +1709,10 @@ class ChatProvider extends ChangeNotifier {
     if (userId == null || deviceId == null || transport == null) return;
 
     final msg = await _store.getMessageByLocalId(
-        userId: userId, localId: localId, loadBody: false);
+      userId: userId,
+      localId: localId,
+      loadBody: false,
+    );
     if (msg == null ||
         msg.direction != MessageDirection.outgoing ||
         msg.transportState != MessageTransportState.failed) {
@@ -1561,7 +1761,9 @@ class ChatProvider extends ChangeNotifier {
     final convId = msg.conversationId;
     _userPrimaryDevice[msg.senderUserId] = msg.senderDeviceId;
 
-    final convIndex = _conversations.indexWhere((c) => c.conversationId == convId);
+    final convIndex = _conversations.indexWhere(
+      (c) => c.conversationId == convId,
+    );
     if (convIndex == -1) {
       final newConv = LocalConversation(
         conversationId: convId,
@@ -1625,9 +1827,9 @@ class ChatProvider extends ChangeNotifier {
     try {
       // Look up isGroup from the in-memory conversation list to avoid carrying
       // it on ReceivedEncryptedMessage (which has no such field).
-      final conv = _conversations.where(
-        (c) => c.conversationId == msg.conversationId,
-      ).firstOrNull;
+      final conv = _conversations
+          .where((c) => c.conversationId == msg.conversationId)
+          .firstOrNull;
       final isGroup = conv?.isGroup ?? false;
 
       _notificationService.showMessageNotification(
@@ -1686,6 +1888,7 @@ class ChatProvider extends ChangeNotifier {
         authToken: authToken,
       );
     }
+    _teardownRealtime();
     _cancelIncomingSubscription();
     _userId = null;
     _deviceId = null;
@@ -1710,6 +1913,7 @@ class ChatProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _teardownRealtime();
     _cancelIncomingSubscription();
     super.dispose();
   }
@@ -1745,10 +1949,7 @@ class ChatProvider extends ChangeNotifier {
   Future<KnownDevice> observeRemoteDevice(DeviceIdentity identity) async {
     final userId = _userId;
     if (userId == null) throw StateError('Not authenticated.');
-    return _multiDevice.observeDevice(
-      ownerUserId: userId,
-      identity: identity,
-    );
+    return _multiDevice.observeDevice(ownerUserId: userId, identity: identity);
   }
 
   /// Tombstones a remote device as revoked.

@@ -32,11 +32,26 @@ function initSocket(httpServer, options = {}) {
     socket.join(`device:${deviceId}`);
     socket.join(`user:${userId}`);
 
-    socket.on('conv:join', (data) => {
+    socket.on('conv:join', async (data, callback) => {
       const convId = typeof data === 'string' ? data : data?.conversationId;
-      if (convId) {
+      const reply = (payload) => {
+        if (typeof callback === 'function') callback(payload);
+      };
+      if (!convId || !mongoose.Types.ObjectId.isValid(convId)) {
+        return reply({ success: false, code: 'INVALID_CONVERSATION_ID' });
+      }
+      try {
+        // Only participants may join a conversation room.
+        const isMember = await Conversation.exists({ _id: convId, participants: userId });
+        if (!isMember) {
+          logger.warn('Rejected conv:join for non-participant', { userId, deviceId, convId });
+          return reply({ success: false, code: 'CONVERSATION_ACCESS_DENIED' });
+        }
         socket.join(`conv:${convId}`);
-        logger.info('Device joined conversation room', { userId, deviceId, convId });
+        return reply({ success: true });
+      } catch (error) {
+        logger.warn('conv:join failed', { userId, deviceId, convId, error: error.message });
+        return reply({ success: false, code: 'INTERNAL_ERROR' });
       }
     });
 
@@ -157,6 +172,24 @@ function initSocket(httpServer, options = {}) {
           return socket.emit('msg:error', { tempId, clientMessageId: cleanClientMsgId, ...err });
         }
 
+        // 6b. Verify the recipient device belongs to the recipient and is active.
+        // Without this, ciphertext could be persisted for placeholder or foreign
+        // device IDs and would never be delivered or decryptable.
+        const recipientDevice = await UserDevice.exists({
+          deviceId: recipientDeviceId.trim(),
+          userId: recipientUserId,
+          isActive: true,
+        });
+        if (!recipientDevice) {
+          const err = {
+            success: false,
+            message: 'Recipient device is not registered or no longer active. Refresh the recipient key bundle and retry.',
+            code: 'RECIPIENT_DEVICE_NOT_FOUND',
+          };
+          if (typeof callback === 'function') callback(err);
+          return socket.emit('msg:error', { tempId, clientMessageId: cleanClientMsgId, ...err });
+        }
+
         // 7. Retrieve sender's registered public identity keys (server-authoritative, cannot be spoofed)
         const senderKeyBundle = await DeviceKeyBundle.findOne({
           deviceId,
@@ -257,15 +290,12 @@ function initSocket(httpServer, options = {}) {
           serverReceivedAt: envelope.serverReceivedAt.toISOString(),
         };
 
-        const targetRooms = new Set([
-          `device:${recipientDeviceId.trim()}`,
-          `user:${recipientUserId.toString()}`,
-          `conv:${conversationId.toString()}`,
-        ]);
-
-        for (const room of targetRooms) {
-          io.to(room).emit('msg:receive', receivePayload);
-        }
+        // Olm ciphertext is encrypted for exactly one device, so it is relayed
+        // only to that device's room. Broadcasting to user/conversation rooms
+        // made every other socket receive (and fail to decrypt) the envelope.
+        // If the device is offline the envelope stays persisted with
+        // deliveredAt = null and is fetched via GET /api/chat/messages/pending.
+        io.to(`device:${recipientDeviceId.trim()}`).emit('msg:receive', receivePayload);
 
         // 10. Acknowledge transmission to sender
         const ackData = {

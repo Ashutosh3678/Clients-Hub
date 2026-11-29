@@ -4,6 +4,12 @@
 *.env
 server/.env
 mobile/.env
+# Dot-less env files (frontend + backend). Anchored so the tracked
+# mobile/lib/env/ source folder is NOT ignored.
+/server/env
+/mobile/env
+# Generated from mobile/.env by envied (contains obfuscated secrets)
+mobile/lib/env/env.g.dart
 !.env.example
 !server/.env.example
 !mobile/.env.example

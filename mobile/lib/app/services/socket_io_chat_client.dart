@@ -22,15 +22,24 @@ class SocketIoChatClient implements ChatSocketClient {
   final _receiveController = StreamController<Map<String, dynamic>>.broadcast();
   final _ackController = StreamController<Map<String, dynamic>>.broadcast();
   final _errorController = StreamController<Map<String, dynamic>>.broadcast();
-  final _deliveryReceiptController = StreamController<Map<String, dynamic>>.broadcast();
-  final _readReceiptController = StreamController<Map<String, dynamic>>.broadcast();
+  final _deliveryReceiptController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  final _readReceiptController =
+      StreamController<Map<String, dynamic>>.broadcast();
   final _connectionStateController = StreamController<bool>.broadcast();
+  final _sessionTerminatedController =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  /// Fires when the server revokes this device's session.
+  Stream<Map<String, dynamic>> get onSessionTerminated =>
+      _sessionTerminatedController.stream;
 
   @override
   bool get isConnected => _socket?.connected ?? false;
 
   @override
-  Stream<Map<String, dynamic>> get onMessageReceive => _receiveController.stream;
+  Stream<Map<String, dynamic>> get onMessageReceive =>
+      _receiveController.stream;
 
   @override
   Stream<Map<String, dynamic>> get onMessageAck => _ackController.stream;
@@ -39,10 +48,12 @@ class SocketIoChatClient implements ChatSocketClient {
   Stream<Map<String, dynamic>> get onMessageError => _errorController.stream;
 
   @override
-  Stream<Map<String, dynamic>> get onDeliveryReceipt => _deliveryReceiptController.stream;
+  Stream<Map<String, dynamic>> get onDeliveryReceipt =>
+      _deliveryReceiptController.stream;
 
   @override
-  Stream<Map<String, dynamic>> get onReadReceipt => _readReceiptController.stream;
+  Stream<Map<String, dynamic>> get onReadReceipt =>
+      _readReceiptController.stream;
 
   @override
   Stream<bool> get connectionStateStream => _connectionStateController.stream;
@@ -57,11 +68,15 @@ class SocketIoChatClient implements ChatSocketClient {
     try {
       _socket?.dispose();
 
+      // forceNew: socket_io_client caches one Manager per URL. Without it a
+      // second account signing in on the same phone reuses the first
+      // account's socket and auth token.
       final opts = io_client.OptionBuilder()
           .setTransports(['websocket', 'polling'])
           .setAuth({'token': token, 'deviceId': deviceId})
           .setExtraHeaders({'x-device-id': deviceId})
-          .enableAutoConnect()
+          .enableForceNew()
+          .disableAutoConnect()
           .enableReconnection()
           .setReconnectionAttempts(double.infinity)
           .setReconnectionDelay(1000)
@@ -72,7 +87,9 @@ class SocketIoChatClient implements ChatSocketClient {
       _socket = socket;
 
       socket.onConnect((_) {
-        debugPrint('[SocketIoChatClient] Connected to $serverUrl (device: $deviceId)');
+        debugPrint(
+          '[SocketIoChatClient] Connected to $serverUrl (device: $deviceId)',
+        );
         if (!_connectionStateController.isClosed) {
           _connectionStateController.add(true);
         }
@@ -91,7 +108,8 @@ class SocketIoChatClient implements ChatSocketClient {
       socket.onConnectError((err) {
         debugPrint('[SocketIoChatClient] Connection error: $err');
         if (!completer.isCompleted) {
-          completer.complete(); // Don't block caller indefinitely on transient network errors
+          completer
+              .complete(); // Don't block caller indefinitely on transient network errors
         }
       });
 
@@ -123,6 +141,19 @@ class SocketIoChatClient implements ChatSocketClient {
         if (!_readReceiptController.isClosed && data is Map) {
           _readReceiptController.add(Map<String, dynamic>.from(data));
         }
+      });
+
+      // The server revoked this device (signed in elsewhere / account deleted).
+      // Stop reconnecting, otherwise the client would retry forever with a
+      // device the server will keep rejecting.
+      socket.on('session:terminated', (data) {
+        debugPrint('[SocketIoChatClient] Session terminated by server: $data');
+        if (!_sessionTerminatedController.isClosed) {
+          _sessionTerminatedController.add(
+            data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{},
+          );
+        }
+        disconnect();
       });
 
       socket.connect();
@@ -166,5 +197,6 @@ class SocketIoChatClient implements ChatSocketClient {
     _deliveryReceiptController.close();
     _readReceiptController.close();
     _connectionStateController.close();
+    _sessionTerminatedController.close();
   }
 }

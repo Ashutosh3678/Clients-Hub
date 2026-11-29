@@ -1,4 +1,8 @@
+const fs = require('fs');
+const path = require('path');
+const { randomBytes } = require('crypto');
 const express = require('express');
+const multer = require('multer');
 const { rateLimit } = require('express-rate-limit');
 const { requireAuth } = require('../middleware/auth');
 const { requireActiveDevice } = require('../middleware/deviceAuth');
@@ -20,7 +24,50 @@ const {
   getUserChatProfile,
 } = require('../controllers/conversationController');
 
+const {
+  listPendingMessages,
+  uploadMedia,
+  downloadMedia,
+  submitReport,
+  registerPushToken,
+  unregisterPushToken,
+} = require('../controllers/chatSupportController');
+
 const router = express.Router();
+
+// Encrypted attachment blobs are opaque ciphertext; 25 MB matches the client cap.
+const mediaUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => {
+      const dir = path.join(__dirname, '..', '..', 'uploads');
+      fs.mkdirSync(dir, { recursive: true });
+      cb(null, dir);
+    },
+    filename: (_req, _file, cb) => cb(null, `chat-${Date.now()}-${randomBytes(12).toString('hex')}.bin`),
+  }),
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+}).single('ciphertext');
+
+function handleMediaUpload(req, res, next) {
+  mediaUpload(req, res, (error) => {
+    if (error) {
+      const tooLarge = error.code === 'LIMIT_FILE_SIZE';
+      return res.status(tooLarge ? 413 : 400).json({
+        success: false,
+        message: tooLarge ? 'Attachment is larger than 25 MB.' : 'Invalid attachment upload.',
+      });
+    }
+    return next();
+  });
+}
+
+const reportRateLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many reports. Please try again later.' },
+});
 
 // Dedicated rate limiter for chat infrastructure: 60 requests per minute
 const chatInfraRateLimit = rateLimit({
@@ -58,5 +105,19 @@ router.get(
   requireActiveDevice,
   getConversationMessages,
 );
+
+// Offline delivery: undelivered ciphertext for the calling device
+router.get('/messages/pending', requireActiveDevice, listPendingMessages);
+
+// Encrypted media (ciphertext only)
+router.post('/media/upload', handleMediaUpload, uploadMedia);
+router.get('/media/download/:name', downloadMedia);
+
+// User-consented message reports
+router.post('/reports/submit', reportRateLimit, submitReport);
+
+// Push token lifecycle
+router.post('/notifications/register-token', registerPushToken);
+router.post('/notifications/unregister-token', unregisterPushToken);
 
 module.exports = router;
