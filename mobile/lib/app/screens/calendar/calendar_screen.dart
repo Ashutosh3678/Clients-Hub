@@ -99,12 +99,15 @@ class _CalendarScreenState extends State<CalendarScreen>
         ? null
         : _dateOnly(upcomingEvents.first.startsAt);
 
-    final eventRanges = allEvents
-        .map((e) => (
-              start: DateTime(e.startsAt.year, e.startsAt.month, e.startsAt.day),
-              end: DateTime(e.effectiveEndsAt.year, e.effectiveEndsAt.month, e.effectiveEndsAt.day),
-            ))
-        .toList();
+    final eventRanges = <({DateTime start, DateTime end})>[];
+    for (final e in allEvents) {
+      if (e.additionalDates.isEmpty && e.isMultiDay) {
+        eventRanges.add((
+          start: DateTime(e.startsAt.year, e.startsAt.month, e.startsAt.day),
+          end: DateTime(e.effectiveEndsAt.year, e.effectiveEndsAt.month, e.effectiveEndsAt.day),
+        ));
+      }
+    }
 
     return SafeArea(
       child: Center(
@@ -343,6 +346,11 @@ class _CalendarScreenState extends State<CalendarScreen>
   }
 
   int _currentShootDayNumber(StudioEvent event, DateTime day) {
+    if (event.additionalDates.isNotEmpty) {
+      final days = event.eventDays.map(_dateOnly).toList();
+      final idx = days.indexOf(_dateOnly(day));
+      return idx != -1 ? idx + 1 : 1;
+    }
     final start = _dateOnly(event.startsAt);
     final current = _dateOnly(day);
     final diff = current.difference(start).inDays;
@@ -474,7 +482,7 @@ class _CalendarScreenState extends State<CalendarScreen>
                 const SizedBox(width: 6),
                 Text(
                   event.isMultiDay
-                      ? 'Day ${_currentShootDayNumber(event, _selected)}/${event.durationInDays} · ${event.startTime} – ${event.endTime}'
+                      ? '${event.additionalDates.isNotEmpty ? "Session" : "Day"} ${_currentShootDayNumber(event, _selected)}/${event.durationInDays} · ${event.startTime} – ${event.endTime}'
                       : '${event.startTime} – ${event.endTime}',
                   style: TextStyle(
                       color: textMain,

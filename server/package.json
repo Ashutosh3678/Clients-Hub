@@ -8,7 +8,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "seed:demo": "node scripts/seed-demo-data.js",
-    "test": "node test/logger.test.js && node test/authorization.test.js && node test/googleAuth.test.js && node test/dataSecurity.test.js && node test/emailAuthAndPlainPhone.test.js && node --test test/emailService.test.js test/playReviewAccount.test.js test/deleteDataPage.test.js test/supportPage.test.js test/appleAuth.test.js"
+    "test": "node test/logger.test.js && node test/authorization.test.js && node test/googleAuth.test.js && node test/dataSecurity.test.js && node test/emailAuthAndPlainPhone.test.js && node --test test/emailService.test.js test/playReviewAccount.test.js test/deleteDataPage.test.js test/supportPage.test.js test/appleAuth.test.js test/deviceAndKeyInfrastructure.test.js test/e2eeMessaging.test.js test/photographerRequests.test.js test/photographersAndInvoices.test.js test/deleteAccountFlow.test.js test/discoverFuzzySearch.test.js"
   },
   "engines": {
     "node": ">=18"
@@ -29,9 +29,11 @@
     "multer": "^2.3.0",
     "nodemailer": "^10.0.13",
     "nodemon": "^3.1.14",
+    "socket.io": "^4.8.4",
     "swagger-ui-express": "^5.0.1"
   },
   "devDependencies": {
+    "socket.io-client": "^4.8.4",
     "supertest": "^7.2.2"
   }
 }

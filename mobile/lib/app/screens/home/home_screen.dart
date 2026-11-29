@@ -13,6 +13,7 @@ import '../../models/studio_event.dart';
 import '../../models/user.dart';
 import '../clients/client_details_screen.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/chat_provider.dart';
 import '../../providers/events_provider.dart';
 import '../../providers/notifications_provider.dart';
 import '../../providers/theme_provider.dart';
@@ -23,6 +24,7 @@ import '../../widgets/monthly_financial_summary_sheet.dart';
 import '../../widgets/notifications_sheet.dart';
 import '../../widgets/profile_avatar.dart';
 import '../../widgets/studio_card.dart';
+import '../chat/conversation_list_screen.dart';
 import '../events/create_event_sheet.dart';
 import '../events/event_details_screen.dart';
 import '../events/past_events_screen.dart';
@@ -539,11 +541,13 @@ class _HomeScreenState extends State<HomeScreen>
     final user = context.watch<AuthProvider>().user;
     final eventsProvider = context.watch<EventsProvider>();
     final notifsProvider = context.watch<NotificationsProvider?>();
+    final chatProvider = context.watch<ChatProvider?>();
 
     final upcoming = eventsProvider.upcomingEvents;
     final past = eventsProvider.pastEvents.take(4).toList();
     final recentInfoClients = eventsProvider.recentInformationClients;
     final unreadAlerts = notifsProvider?.unreadCount ?? 0;
+    final unreadChats = chatProvider?.totalUnreadCount ?? 0;
 
     final shootsWithin7Days = upcoming.where((e) => e.isWithin7Days).toList();
     final nearestHeroEvent = shootsWithin7Days.isNotEmpty
@@ -564,6 +568,7 @@ class _HomeScreenState extends State<HomeScreen>
                   context,
                   user: user,
                   unreadAlerts: unreadAlerts,
+                  unreadChats: unreadChats,
                 ),
 
                 // 2. Main Content Body
@@ -743,6 +748,7 @@ class _HomeScreenState extends State<HomeScreen>
     BuildContext context, {
     required User? user,
     required int unreadAlerts,
+    required int unreadChats,
   }) {
     final dateStr = DateFormat('EEE, d MMM').format(DateTime.now());
     final isDark = context.isDark;
@@ -914,6 +920,9 @@ class _HomeScreenState extends State<HomeScreen>
               const SizedBox(width: 6),
               // Notification Bell
               _buildHeaderNotificationBell(context, unreadAlerts),
+              const SizedBox(width: 6),
+              // Messages
+              _buildHeaderMessagesButton(context, unreadChats),
             ],
           ),
         ),
@@ -966,6 +975,70 @@ class _HomeScreenState extends State<HomeScreen>
                 ),
                 child: Text(
                   unreadAlerts > 9 ? '9+' : '$unreadAlerts',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 9,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeaderMessagesButton(BuildContext context, int unreadChats) {
+    final isDark = context.isDark;
+    return Semantics(
+      label: 'Messages ($unreadChats unread)',
+      button: true,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: isDark
+                  ? AppColors.sky.withValues(alpha: 0.12)
+                  : AppColors.sky.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(
+                color: isDark
+                    ? AppColors.sky.withValues(alpha: 0.25)
+                    : AppColors.sky.withValues(alpha: 0.20),
+                width: 0.9,
+              ),
+            ),
+            child: IconButton(
+              tooltip: 'Messages',
+              iconSize: 20,
+              color: isDark ? AppColors.sky : AppColors.skyDeep,
+              icon: const Icon(Icons.chat_bubble_outline_rounded),
+              onPressed: () {
+                Navigator.of(context).push(
+                  SmoothPageRoute(
+                    builder: (_) => const ConversationListScreen(),
+                  ),
+                );
+              },
+            ),
+          ),
+          if (unreadChats > 0)
+            Positioned(
+              right: 2,
+              top: 2,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 5,
+                  vertical: 1.5,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.sky,
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: Colors.white, width: 1.5),
+                ),
+                child: Text(
+                  unreadChats > 9 ? '9+' : '$unreadChats',
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 9,

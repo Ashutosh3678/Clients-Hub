@@ -4,13 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../models/photographer_profile.dart';
 import '../../models/studio_event.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/chat_provider.dart';
 import '../../providers/language_provider.dart';
+import '../../routes/smooth_page_route.dart';
 import '../../services/photographer_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_motion.dart';
@@ -22,6 +23,9 @@ import '../../utils/launcher_utils.dart';
 import '../../utils/photographer_categories.dart';
 import '../../widgets/shimmer_loading.dart';
 import '../../widgets/studio_app_bar.dart';
+import '../chat/chat_screen.dart';
+import '../chat/conversation_list_screen.dart';
+import '../requests/photographer_requests_screen.dart';
 
 class NearbyPhotographersScreen extends StatefulWidget {
   const NearbyPhotographersScreen({
@@ -49,7 +53,6 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
   bool _isBackgroundSyncing = false;
   List<PhotographerProfile> _photographers = [];
   List<PhotographerProfile> _allPhotographers = [];
-  final Set<String> _blockedUsernames = {};
   String? _errorMessage;
   String? _selectedState;
   String? _selectedDistrict;
@@ -65,16 +68,6 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
     final defaultLoc = widget.initialLocation ?? '';
     _searchController = TextEditingController(text: defaultLoc);
     _locationSearchController = TextEditingController();
-
-    SharedPreferences.getInstance().then((prefs) {
-      final list = prefs.getStringList('blocked_photographers') ?? [];
-      if (mounted && list.isNotEmpty) {
-        setState(() {
-          _blockedUsernames.addAll(list);
-          _applyLocalFilter();
-        });
-      }
-    });
 
     // Use preloaded cache if already available in memory for instantaneous rendering
     if (PhotographerService.preloadedPhotographers.isNotEmpty) {
@@ -103,10 +96,6 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
     if (_allPhotographers.isEmpty) return;
 
     List<PhotographerProfile> filtered = List.from(_allPhotographers);
-
-    if (_blockedUsernames.isNotEmpty) {
-      filtered = filtered.where((p) => !_blockedUsernames.contains(p.username)).toList();
-    }
 
     // Apply category filters
     if (_selectedCategories.isNotEmpty) {
@@ -714,19 +703,10 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                     ),
                     const SizedBox(width: 10),
                     _buildQuickContactButton(
-                      icon: Icons.chat_rounded,
-                      tooltip: 'WhatsApp',
-                      color: const Color(0xFF25D366),
-                      onTap: () {
-                        final greeting = hasEvent
-                            ? 'Hi ${photographer.displayName}, inquiring about an upcoming event: "${widget.event!.title}".'
-                            : 'Hi ${photographer.displayName}, inquiring about photography collaboration.';
-                        LauncherUtils.openWhatsApp(
-                          context,
-                          photographer.phone,
-                          prefilledMessage: greeting,
-                        );
-                      },
+                      icon: Icons.chat_bubble_rounded,
+                      tooltip: 'Direct Chat',
+                      color: AppColors.sky,
+                      onTap: () => _openDirectChatWithPhotographer(context, photographer),
                     ),
                     const SizedBox(width: 10),
                   ],
@@ -738,31 +718,6 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              Center(
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TextButton.icon(
-                      onPressed: () => _handleReportPhotographer(ctx, photographer),
-                      icon: Icon(Icons.flag_outlined, size: 14, color: ctx.textMuted),
-                      label: Text(
-                        'Report profile',
-                        style: TextStyle(fontSize: 12, color: ctx.textMuted),
-                      ),
-                    ),
-                    Text(' • ', style: TextStyle(color: ctx.textMuted)),
-                    TextButton.icon(
-                      onPressed: () => _handleBlockPhotographer(ctx, photographer),
-                      icon: Icon(Icons.block_outlined, size: 14, color: ctx.textMuted),
-                      label: Text(
-                        'Block photographer',
-                        style: TextStyle(fontSize: 12, color: ctx.textMuted),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
             ],
           ),
         );
@@ -770,143 +725,10 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
     );
   }
 
-  Future<void> _handleReportPhotographer(
-    BuildContext bottomSheetContext,
-    PhotographerProfile photographer,
-  ) async {
-    Navigator.of(bottomSheetContext).pop();
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (dlgCtx) {
-        String selected = 'Inappropriate content';
-        return StatefulBuilder(
-          builder: (context, setDlgState) {
-            return AlertDialog(
-              title: const Text('Report Photographer'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Why are you reporting @${photographer.username}?',
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  const SizedBox(height: 12),
-                  for (final opt in [
-                    'Inappropriate content',
-                    'Impersonation or false info',
-                    'Spam or harassment',
-                    'Other violation',
-                  ])
-                    InkWell(
-                      onTap: () => setDlgState(() => selected = opt),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Row(
-                          children: [
-                            Icon(
-                              selected == opt
-                                  ? Icons.radio_button_checked_rounded
-                                  : Icons.radio_button_off_rounded,
-                              size: 18,
-                              color: selected == opt ? AppColors.sky : Colors.grey,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                opt,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: selected == opt ? FontWeight.w600 : FontWeight.normal,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dlgCtx).pop(null),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.of(dlgCtx).pop(selected),
-                  child: const Text('Submit Report'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-
-    if (reason != null && mounted) {
-      final token = context.read<AuthProvider>().token ?? '';
-      try {
-        await _service.reportPhotographer(
-          token: token,
-          username: photographer.username,
-          reason: reason,
-        );
-      } catch (_) {
-        // Non-fatal: still show success to prevent reporter enumeration
-      }
-      if (mounted) {
-        AppSnackBar.success(
-          context,
-          'Report submitted. Our moderation team reviews flagged accounts within 24 hours.',
-        );
-      }
-    }
-  }
-
-  Future<void> _handleBlockPhotographer(
-    BuildContext bottomSheetContext,
-    PhotographerProfile photographer,
-  ) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dlgCtx) => AlertDialog(
-        title: const Text('Block Photographer?'),
-        content: Text(
-          'You will no longer see @${photographer.username} in search or discovery.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dlgCtx).pop(false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: Colors.redAccent),
-            onPressed: () => Navigator.of(dlgCtx).pop(true),
-            child: const Text('Block'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true && mounted) {
-      if (bottomSheetContext.mounted) {
-        Navigator.of(bottomSheetContext).pop();
-      }
-      setState(() {
-        _blockedUsernames.add(photographer.username);
-        _applyLocalFilter();
-      });
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList('blocked_photographers', _blockedUsernames.toList());
-      if (mounted) {
-        AppSnackBar.info(context, '@${photographer.username} has been blocked.');
-      }
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final event = widget.event;
+    final unreadChats = context.watch<ChatProvider?>()?.totalUnreadCount ?? 0;
 
     // View modes:
     // If event != null: Event Collaborators mode (proximity search around event)
@@ -963,6 +785,59 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                     )
                   : null,
               actions: [
+                if (event == null) ...[
+                  IconButton(
+                    tooltip: 'Post Requirement / Requests',
+                    icon: const Icon(Icons.campaign_rounded),
+                    onPressed: () {
+                      Navigator.of(context).push(
+                        SmoothPageRoute(
+                          builder: (_) => const PhotographerRequestsScreen(),
+                        ),
+                      );
+                    },
+                  ),
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      IconButton(
+                        tooltip: 'Messages',
+                        icon: const Icon(Icons.chat_bubble_outline_rounded),
+                        onPressed: () {
+                          Navigator.of(context).push(
+                            SmoothPageRoute(
+                              builder: (_) => const ConversationListScreen(),
+                            ),
+                          );
+                        },
+                      ),
+                      if (unreadChats > 0)
+                        Positioned(
+                          right: 6,
+                          top: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.sky,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: Colors.white, width: 1.5),
+                            ),
+                            child: Text(
+                              unreadChats > 9 ? '9+' : '$unreadChats',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
                 if (event == null && _isBrowsingIndiaLocations)
                   IconButton(
                     tooltip: 'Close Location Filter',
@@ -2490,27 +2365,16 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                     const SizedBox(width: 8),
                   ],
 
-                  // WhatsApp Button
-                  if (photographer.phone.isNotEmpty) ...[
-                    _buildQuickContactButton(
-                      icon: Icons.chat_rounded,
-                      tooltip: 'Chat on WhatsApp',
-                      color: const Color(0xFF25D366),
-                      bgColor: const Color(0xFF25D366).withValues(alpha: 0.15),
-                      borderColor: const Color(0xFF25D366).withValues(alpha: 0.35),
-                      onTap: () {
-                        final greeting = hasEvent
-                            ? 'Hi ${photographer.displayName}, inquiring about an upcoming event: "${widget.event!.title}".'
-                            : 'Hi ${photographer.displayName}, inquiring about photography collaboration.';
-                        LauncherUtils.openWhatsApp(
-                          context,
-                          photographer.phone,
-                          prefilledMessage: greeting,
-                        );
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                  ],
+                  // In-App Chat Button
+                  _buildQuickContactButton(
+                    icon: Icons.chat_bubble_rounded,
+                    tooltip: 'Direct Chat',
+                    color: AppColors.sky,
+                    bgColor: AppColors.sky.withValues(alpha: 0.15),
+                    borderColor: AppColors.sky.withValues(alpha: 0.35),
+                    onTap: () => _openDirectChatWithPhotographer(context, photographer),
+                  ),
+                  const SizedBox(width: 8),
 
                   // Share Event Details Button (Primary Action)
                   Expanded(
@@ -2584,13 +2448,8 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
       onTap: () {
         if (hasEvent) {
           _shareEventDetails(photographer);
-        } else if (photographer.phone.isNotEmpty) {
-          LauncherUtils.openWhatsApp(context, photographer.phone);
         } else {
-          AppSnackBar.info(
-            context,
-            'No contact number available for ${photographer.displayName}.',
-          );
+          _openDirectChatWithPhotographer(context, photographer);
         }
       },
     );
@@ -2824,6 +2683,45 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _openDirectChatWithPhotographer(
+    BuildContext context,
+    PhotographerProfile photographer,
+  ) async {
+    final chat = context.read<ChatProvider?>();
+    if (chat == null) {
+      AppSnackBar.error(context, 'Chat service is unavailable');
+      return;
+    }
+    final myId = chat.currentUserId;
+    if (myId == null || myId.isEmpty) {
+      AppSnackBar.error(context, 'You must be signed in to chat');
+      return;
+    }
+    if (myId == photographer.id) {
+      AppSnackBar.info(context, 'Cannot start a chat with yourself');
+      return;
+    }
+
+    final displayName = photographer.displayName.isNotEmpty
+        ? photographer.displayName
+        : photographer.username;
+
+    chat.setUserDisplayName(photographer.id, displayName);
+
+    final conv = await chat.getOrCreateDirectConversation(
+      recipientUserId: photographer.id,
+      fallbackDisplayName: displayName,
+    );
+
+    if (!context.mounted) return;
+
+    Navigator.of(context).push(
+      SmoothPageRoute(
+        builder: (_) => ChatScreen(conversation: conv),
       ),
     );
   }

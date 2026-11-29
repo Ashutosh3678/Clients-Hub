@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'app/providers/auth_provider.dart';
+import 'app/providers/chat_provider.dart';
 import 'app/providers/events_provider.dart';
 import 'app/providers/invoices_provider.dart';
 import 'app/providers/notifications_provider.dart';
@@ -17,6 +18,7 @@ import 'app/screens/onboarding/app_features_showcase_screen.dart';
 import 'app/screens/onboarding/studio_onboarding_screen.dart';
 import 'app/screens/shell/app_shell.dart';
 import 'app/services/crash_reporter.dart';
+import 'app/services/crypto_account_service.dart';
 import 'app/theme/app_colors.dart';
 import 'app/theme/app_theme.dart';
 import 'app/widgets/studio_splash.dart';
@@ -76,6 +78,12 @@ class IStudioApp extends StatelessWidget {
         ChangeNotifierProvider(create: (_) => ThemeProvider()..bootstrap()),
         ChangeNotifierProvider(create: (_) => LanguageProvider()..bootstrap()),
         ChangeNotifierProvider(create: (_) => AuthProvider()..bootstrap()),
+        // CryptoAccountService is exposed to the widget tree so UI can observe
+        // lifecycle state. Actual account loading is triggered by callers that
+        // have the authenticated userId + deviceId — NOT bootstrapped here.
+        ChangeNotifierProvider(
+          create: (_) => CryptoAccountService.instance,
+        ),
         ChangeNotifierProxyProvider<AuthProvider, EventsProvider>(
           create: (_) => EventsProvider(),
           update: (_, auth, events) {
@@ -98,6 +106,14 @@ class IStudioApp extends StatelessWidget {
             final invoices = previous ?? InvoicesProvider();
             invoices.syncAuth(auth);
             return invoices;
+          },
+        ),
+        ChangeNotifierProxyProvider<AuthProvider, ChatProvider>(
+          create: (_) => ChatProvider(),
+          update: (_, auth, previous) {
+            final chat = previous ?? ChatProvider();
+            chat.syncAuth(auth);
+            return chat;
           },
         ),
       ],

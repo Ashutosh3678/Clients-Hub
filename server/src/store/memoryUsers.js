@@ -240,6 +240,29 @@ const memoryUsers = {
     scored.sort((a, b) => b.score - a.score);
     return scored.slice(0, limit).map((item) => toDoc(item.user));
   },
+  findNearbyPhotographersForRequest({ excludeUserId, city, district, name, displayName }) {
+    const normCity = String(city || '').trim().toLowerCase();
+    const normName = String(name || displayName || '').trim().toLowerCase();
+    const uid = excludeUserId ? String(excludeUserId) : '';
+
+    return users
+      .filter((u) => (String(u.id) !== uid && String(u._id) !== uid) && !u.isReviewAccount)
+      .filter((u) => {
+        const uCity = String(u.city || '').trim().toLowerCase();
+        if (!normCity && !normName) return true;
+        return (
+          (normCity && uCity.includes(normCity)) ||
+          (normName && normName.includes(uCity)) ||
+          (uCity && normName.includes(uCity))
+        );
+      })
+      .map((u) => ({
+        id: String(u._id || u.id),
+        username: u.username,
+        studioName: u.studioName || u.ownerName || u.username,
+        city: u.city || '',
+      }));
+  },
 };
 
 module.exports = memoryUsers;

@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:lumen_studio/app/models/client.dart';
 import 'package:lumen_studio/app/models/studio_event.dart';
 import 'package:lumen_studio/app/providers/auth_provider.dart';
+import 'package:lumen_studio/app/providers/chat_provider.dart';
 import 'package:lumen_studio/app/providers/events_provider.dart';
 import 'package:lumen_studio/app/providers/invoices_provider.dart';
 import 'package:lumen_studio/app/providers/notifications_provider.dart';
@@ -218,6 +219,56 @@ void main() {
       expect(cleared.longitude, isNull);
     });
 
+    test('StudioEvent handles multi-date and continuation events correctly', () {
+      final wedding = StudioEvent(
+        id: 'evt-multi-date',
+        title: 'Grand Wedding',
+        clientName: 'Rahul & Ananya',
+        eventType: 'Wedding',
+        startsAt: DateTime(2026, 12, 3),
+        additionalDates: [
+          DateTime(2026, 12, 5),
+          DateTime(2026, 12, 8),
+          DateTime(2026, 12, 10),
+        ],
+        location: 'Taj Krishna',
+        status: EventStatus.upcoming,
+        totalAmount: 150000,
+      );
+
+      // Duration is exact number of scheduled dates: 4
+      expect(wedding.durationInDays, 4);
+      expect(wedding.isMultiDay, isTrue);
+
+      // Occurs on the specific dates
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 3)), isTrue);
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 5)), isTrue);
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 8)), isTrue);
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 10)), isTrue);
+
+      // Does NOT occur on gap dates
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 4)), isFalse);
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 6)), isFalse);
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 7)), isFalse);
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 9)), isFalse);
+      expect(wedding.isOccurringOn(DateTime(2026, 12, 11)), isFalse);
+
+      // eventDays contains all 4 dates sorted
+      expect(wedding.eventDays.length, 4);
+      expect(wedding.eventDays[0], DateTime(2026, 12, 3));
+      expect(wedding.eventDays[1], DateTime(2026, 12, 5));
+      expect(wedding.eventDays[2], DateTime(2026, 12, 8));
+      expect(wedding.eventDays[3], DateTime(2026, 12, 10));
+
+      // Serialization round-trip preserves additionalDates
+      final json = wedding.toJson();
+      final restored = StudioEvent.fromJson(json);
+      expect(restored.additionalDates.length, 3);
+      expect(restored.durationInDays, 4);
+      expect(restored.isOccurringOn(DateTime(2026, 12, 5)), isTrue);
+      expect(restored.isOccurringOn(DateTime(2026, 12, 4)), isFalse);
+    });
+
     test(
       'EventsProvider manages Clients and multi-event client aggregations',
       () {
@@ -410,6 +461,7 @@ void main() {
               ChangeNotifierProvider.value(value: events),
               ChangeNotifierProvider.value(value: notifs),
               ChangeNotifierProvider.value(value: invoices),
+              ChangeNotifierProvider(create: (_) => ChatProvider()),
               ChangeNotifierProvider(create: (_) => ThemeProvider()),
             ],
             child: MaterialApp(theme: AppTheme.dark, home: const AppShell()),

@@ -62,6 +62,9 @@
 	<string>Clients Hub requires permission to save generated invoices, receipts, and studio photos to your photo library.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Clients Hub requires access to your camera to take photos for your studio profile, receipts, and event documents.</string>
+	<!-- Phase 4L: Encrypted location sharing — only while using the app -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Clients Hub requests your location only when you choose to share it in an encrypted message. Coordinates are end-to-end encrypted and never stored in plaintext.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

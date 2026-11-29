@@ -25,7 +25,7 @@ function fields(body, names) {
 }
 
 const clientFields = ['name', 'phone', 'email', 'address', 'notes', 'status'];
-const eventFields = ['clientId', 'title', 'eventType', 'startsAt', 'endsAt', 'startTime', 'endTime', 'location', 'status', 'totalAmount', 'notes', 'latitude', 'longitude', 'receiptItems'];
+const eventFields = ['clientId', 'title', 'eventType', 'startsAt', 'endsAt', 'additionalDates', 'startTime', 'endTime', 'location', 'status', 'totalAmount', 'notes', 'latitude', 'longitude', 'receiptItems'];
 const paymentFields = ['title', 'amount', 'paidAt', 'method', 'reference', 'proofUrl'];
 const expenseFields = ['title', 'amount', 'category', 'incurredAt'];
 const deliverableFields = ['stage', 'title', 'isCompleted', 'completedAt'];
@@ -72,6 +72,9 @@ async function createEvent(req, res) {
   body.startsAt = dateValue(body.startsAt);
   if (!body.startsAt) return res.status(400).json({ success: false, message: 'Enter a valid event date.' });
   if (body.endsAt) body.endsAt = dateValue(body.endsAt);
+  if (Array.isArray(body.additionalDates)) {
+    body.additionalDates = body.additionalDates.map(dateValue).filter(Boolean);
+  }
 
   // Auto-geocode fallback: if coords missing or invalid, resolve from location
   if ((body.latitude === undefined || body.latitude === null || isNaN(Number(body.latitude))) && body.location) {
@@ -97,6 +100,9 @@ async function updateEvent(req, res) {
   }
   if (body.endsAt !== undefined && body.endsAt !== null) {
     body.endsAt = dateValue(body.endsAt);
+  }
+  if (Array.isArray(body.additionalDates)) {
+    body.additionalDates = body.additionalDates.map(dateValue).filter(Boolean);
   }
 
   // Auto-geocode fallback: if location provided but coords missing or null, resolve from location

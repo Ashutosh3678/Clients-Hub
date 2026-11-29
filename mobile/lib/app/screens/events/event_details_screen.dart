@@ -527,26 +527,59 @@ class _EventDetailsScreenState extends State<EventDetailsScreen>
             child: Column(
               children: [
                 Row(
+                  crossAxisAlignment: event.additionalDates.isNotEmpty
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
                   children: [
-                    Icon(
-                      Icons.calendar_month_outlined,
-                      color: context.accentColor,
-                      size: 18,
+                    Padding(
+                      padding: EdgeInsets.only(
+                        top: event.additionalDates.isNotEmpty ? 2 : 0,
+                      ),
+                      child: Icon(
+                        Icons.calendar_month_outlined,
+                        color: context.accentColor,
+                        size: 18,
+                      ),
                     ),
                     const SizedBox(width: 8),
                     Expanded(
-                      child: Text(
-                        event.isMultiDay
-                            ? '${event.dateRangeFormatted('d MMMM yyyy')} · ${event.startTime} - ${event.endTime}'
-                            : '$dateStr ($dayStr) · ${event.startTime} - ${event.endTime}',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: context.textMain,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
+                      child: event.additionalDates.isNotEmpty
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${event.eventDays.length} Sessions · ${event.startTime} - ${event.endTime}',
+                                  style: TextStyle(
+                                    color: context.textMain,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  event.eventDays
+                                      .map((d) => DateFormat('d MMMM yyyy (EEEE)').format(d))
+                                      .join('  •  '),
+                                  style: TextStyle(
+                                    color: context.textMuted,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Text(
+                              event.isMultiDay
+                                  ? '${event.dateRangeFormatted('d MMMM yyyy')} · ${event.startTime} - ${event.endTime}'
+                                  : '$dateStr ($dayStr) · ${event.startTime} - ${event.endTime}',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: context.textMain,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
                     ),
                   ],
                 ),

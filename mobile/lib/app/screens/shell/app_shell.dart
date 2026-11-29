@@ -1,4 +1,5 @@
 import '../../providers/language_provider.dart';
+import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -7,11 +8,15 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart';
+import '../../providers/chat_provider.dart';
 import '../../providers/events_provider.dart';
 import '../../providers/notifications_provider.dart';
+import '../../services/encrypted_notification_service.dart';
 import '../../theme/app_colors.dart';
 import '../../theme/app_motion.dart';
 import '../calendar/calendar_screen.dart';
+import '../chat/chat_screen.dart';
+import '../chat/conversation_list_screen.dart';
 import '../clients/clients_screen.dart';
 import '../home/home_screen.dart';
 import '../invoice/invoice_screen.dart';
@@ -29,6 +34,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _index = 0;
+  StreamSubscription<EncryptedNotificationPayload>? _notificationSub;
 
   late final List<Widget> _pages = const [
     HomeScreen(),
@@ -62,7 +68,45 @@ class _AppShellState extends State<AppShell> {
           !auth.hasVerifiedGoogleMaps) {
         _showLocationPrompt();
       }
+
+      // Phase 4N: Subscribe to notification taps and route to the conversation.
+      final chat = context.read<ChatProvider?>();
+      if (chat != null) {
+        _notificationSub = chat.notificationService.onNotificationTap
+            .listen((payload) => _handleNotificationTap(payload));
+      }
     });
+  }
+
+  /// Routes the user to the correct conversation when a notification is tapped.
+  void _handleNotificationTap(EncryptedNotificationPayload payload) {
+    if (!mounted) return;
+    // Navigate to Messages screen (now a pushed route, not a tab).
+    Navigator.of(context).push(
+      SmoothPageRoute(
+        builder: (_) => const ConversationListScreen(),
+      ),
+    );
+
+    // Find the matching conversation and push ChatScreen if found.
+    final chat = context.read<ChatProvider?>();
+    if (chat == null) return;
+    final conv = chat.conversations
+        .where((c) => c.conversationId == payload.conversationId)
+        .firstOrNull;
+    if (conv == null) return; // User will see the conversation list.
+
+    Navigator.of(context).push(
+      SmoothPageRoute(
+        builder: (_) => ChatScreen(conversation: conv),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _notificationSub?.cancel();
+    super.dispose();
   }
 
   void _showLocationPrompt() {

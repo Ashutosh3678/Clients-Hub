@@ -23,6 +23,8 @@ import '../../widgets/studio_button.dart';
 import '../../widgets/studio_text_field.dart';
 import '../profile/profile_screen.dart';
 
+enum _DateMode { singleDay, dateRange, continuesAfter }
+
 class CreateEventSheet extends StatefulWidget {
   final Client? initialClient;
 
@@ -71,15 +73,40 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
   ];
   final List<FocusNode> _receiptItemFocusNodes = [FocusNode()];
 
+  // ── Date mode ──────────────────────────────────────────────────────────────
+  _DateMode _dateMode = _DateMode.singleDay;
+  final List<DateTime> _continuationDates = [];
+
   String _eventType = 'Wedding';
   DateTime _startDate = DateTime.now().add(const Duration(days: 3));
   DateTime _endDate = DateTime.now().add(const Duration(days: 3));
+
+  /// The effective end date depending on current date mode.
+  DateTime get _effectiveEndDate {
+    switch (_dateMode) {
+      case _DateMode.singleDay:
+        return _startDate;
+      case _DateMode.dateRange:
+        return _endDate.isBefore(_startDate) ? _startDate : _endDate;
+      case _DateMode.continuesAfter:
+        return _continuationDates.isNotEmpty ? _continuationDates.last : _startDate;
+    }
+  }
+
   int get _durationInDays {
+    if (_dateMode == _DateMode.continuesAfter) {
+      return 1 + _continuationDates.length;
+    }
     final start = DateTime(_startDate.year, _startDate.month, _startDate.day);
-    final end = DateTime(_endDate.year, _endDate.month, _endDate.day);
+    final end = DateTime(
+      _effectiveEndDate.year,
+      _effectiveEndDate.month,
+      _effectiveEndDate.day,
+    );
     final diff = end.difference(start).inDays;
     return diff >= 0 ? diff + 1 : 1;
   }
+
   TimeOfDay _startTime = const TimeOfDay(hour: 10, minute: 0);
   TimeOfDay _endTime = const TimeOfDay(hour: 18, minute: 0);
 
@@ -226,13 +253,15 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
   void _checkConflicts() {
     if (!mounted) return;
     final allEvents = context.read<EventsProvider>().events;
+    final datesToCheck = _dateMode == _DateMode.continuesAfter
+        ? [_startDate, ..._continuationDates]
+        : List.generate(
+            _durationInDays,
+            (i) => DateTime(_startDate.year, _startDate.month, _startDate.day).add(Duration(days: i)),
+          );
+
     final conflicting = allEvents.where((e) {
-      for (int i = 0; i < _durationInDays; i++) {
-        final day = DateTime(
-          _startDate.year,
-          _startDate.month,
-          _startDate.day,
-        ).add(Duration(days: i));
+      for (final day in datesToCheck) {
         if (e.isOccurringOn(day)) return true;
       }
       return false;
@@ -375,6 +404,10 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
       }
       return;
     }
+    if (_dateMode == _DateMode.continuesAfter && _continuationDates.isEmpty) {
+      AppSnackBar.info(context, 'Please add at least one continuation date');
+      return;
+    }
     setState(() => _formValidationError = null);
     if (_isSubmitting) return;
     setState(() => _isSubmitting = true);
@@ -387,10 +420,17 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
         _startTime.hour,
         _startTime.minute,
       );
+      // For continuesAfter mode, endsAt = startsAt (single-day first shoot).
+      // The actual span is computed from additionalDates by effectiveEndsAt.
+      // Storing the last continuation date as endsAt would cause the calendar
+      // to render all gap days as a continuous range if additionalDates is lost.
+      final endsAtBase = _dateMode == _DateMode.continuesAfter
+          ? _startDate
+          : _effectiveEndDate;
       final endsAt = DateTime(
-        _endDate.year,
-        _endDate.month,
-        _endDate.day,
+        endsAtBase.year,
+        endsAtBase.month,
+        endsAtBase.day,
         _endTime.hour,
         _endTime.minute,
       );
@@ -495,6 +535,9 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
         longitude: lng,
         startsAt: startsAt,
         endsAt: endsAt,
+        additionalDates: _dateMode == _DateMode.continuesAfter
+            ? List<DateTime>.from(_continuationDates)
+            : const [],
         startTime: formattedStartTime,
         endTime: formattedEndTime,
         totalAmount: _totalAmount,
@@ -689,6 +732,400 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
         ),
       ),
     );
+  }
+
+  // ── Date Mode Selector ────────────────────────────────────────────────────
+  Widget _buildDateModeSelector(
+    BuildContext context,
+    Color accent,
+    bool isDark,
+    Color textMain,
+    Color textMuted,
+  ) {
+    const modes = [
+      (mode: _DateMode.singleDay, icon: Icons.today_rounded, label: 'Single Day'),
+      (mode: _DateMode.dateRange, icon: Icons.date_range_rounded, label: 'Date Range'),
+      (mode: _DateMode.continuesAfter, icon: Icons.replay_rounded, label: 'Continues After'),
+    ];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF141926) : const Color(0xFFF3F4F8),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2A3245) : const Color(0xFFE2E8F0),
+          width: 1.2,
+        ),
+      ),
+      padding: const EdgeInsets.all(4),
+      child: Row(
+        children: modes.map((entry) {
+          final isSelected = _dateMode == entry.mode;
+          return Expanded(
+            child: GestureDetector(
+              onTap: () {
+                HapticFeedback.lightImpact();
+                setState(() {
+                  _dateMode = entry.mode;
+                  // Reset endDate when switching to singleDay
+                  if (entry.mode == _DateMode.singleDay) {
+                    _endDate = _startDate;
+                  }
+                });
+              },
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                curve: Curves.easeOut,
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                decoration: BoxDecoration(
+                  color: isSelected
+                      ? accent.withValues(alpha: isDark ? 0.22 : 0.14)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  border: isSelected
+                      ? Border.all(
+                          color: accent.withValues(alpha: isDark ? 0.55 : 0.4),
+                          width: 1.2,
+                        )
+                      : null,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      entry.icon,
+                      size: 18,
+                      color: isSelected ? accent : textMuted,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      entry.label,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 10.5,
+                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                        color: isSelected ? accent : textMuted,
+                        height: 1.1,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }).toList(),
+      ),
+    );
+  }
+
+  // ── Continues-After Multi-Session Section ─────────────────────────────────
+  Widget _buildContinuesAfterSection(
+    BuildContext context,
+    Color accent,
+    bool isDark,
+    Color textMain,
+    Color textMuted,
+  ) {
+    final totalSessions = 1 + _continuationDates.length;
+    final allDatesFormatted = [_startDate, ..._continuationDates]
+        .map((d) => DateFormat('d MMM').format(d))
+        .join(', ');
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF141926) : const Color(0xFFFAFBFD),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: accent.withValues(alpha: isDark ? 0.35 : 0.25),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.event_repeat_rounded, color: accent, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Continues After Initial Day',
+                  style: GoogleFonts.plusJakartaSans(
+                    color: textMain,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: isDark ? 0.2 : 0.1),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  '$totalSessions Sessions',
+                  style: GoogleFonts.plusJakartaSans(
+                    color: accent,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Select the exact days this shoot continues on (e.g. Day 1 on 3rd, continues on 5th, 8th, or 10th).',
+            style: TextStyle(color: textMuted, fontSize: 11.5, height: 1.3),
+          ),
+          const SizedBox(height: 12),
+          if (_continuationDates.isEmpty)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: isDark ? 0.08 : 0.05),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: accent.withValues(alpha: 0.2)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline_rounded, size: 16, color: accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'No continuation dates added yet. Tap "+ Add Continuation Date" or use quick-add below.',
+                      style: TextStyle(color: textMuted, fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          // Continuation dates list
+          ..._continuationDates.asMap().entries.map((entry) {
+            final idx = entry.key;
+            final date = entry.value;
+            final prevDate = idx == 0 ? _startDate : _continuationDates[idx - 1];
+            final gapDays = date.difference(prevDate).inDays;
+            final gapText = gapDays > 0
+                ? '+$gapDays days after Session ${idx + 1}'
+                : 'Same or next day';
+
+            return Container(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1A2234) : Colors.white,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF2E3A52) : const Color(0xFFE2E8F0),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.15),
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      '${idx + 2}',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: accent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () => _pickContinuationDate(idx),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                DateFormat('EEEE, d MMM yyyy').format(date),
+                                style: GoogleFonts.plusJakartaSans(
+                                  color: textMain,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(Icons.edit_calendar_rounded, size: 13, color: accent),
+                            ],
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            gapText,
+                            style: TextStyle(color: accent, fontSize: 11, fontWeight: FontWeight.w500),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
+                    color: Colors.redAccent.withValues(alpha: 0.8),
+                    tooltip: 'Remove date',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                    onPressed: () {
+                      HapticFeedback.lightImpact();
+                      setState(() {
+                        _continuationDates.removeAt(idx);
+                      });
+                      _checkConflicts();
+                    },
+                  ),
+                ],
+              ),
+            );
+          }),
+          const SizedBox(height: 8),
+          // Action buttons: Add date or Quick gap presets
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  icon: const Icon(Icons.add_rounded, size: 16),
+                  label: Text(
+                    'Add Continuation Date',
+                    style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: accent,
+                    side: BorderSide(color: accent.withValues(alpha: 0.5)),
+                    padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                  onPressed: () async {
+                    HapticFeedback.lightImpact();
+                    final lastDate = _continuationDates.isNotEmpty
+                        ? _continuationDates.last
+                        : _startDate;
+                    final nextDefault = lastDate.add(const Duration(days: 2));
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: nextDefault,
+                      firstDate: _startDate.add(const Duration(days: 1)),
+                      lastDate: _startDate.add(const Duration(days: 365)),
+                      helpText: 'SELECT CONTINUATION SHOOT DATE',
+                    );
+                    if (picked != null) {
+                      setState(() {
+                        _continuationDates.add(picked);
+                        _continuationDates.sort();
+                      });
+                      _checkConflicts();
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          // Quick presets: +1d, +2d, +3d, +5d, +7d
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              Text(
+                'Quick add:',
+                style: TextStyle(color: textMuted, fontSize: 11, fontWeight: FontWeight.w600),
+              ),
+              ...[2, 3, 5, 7].map((days) {
+                return InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    final lastDate = _continuationDates.isNotEmpty
+                        ? _continuationDates.last
+                        : _startDate;
+                    final newDate = lastDate.add(Duration(days: days));
+                    setState(() {
+                      _continuationDates.add(newDate);
+                      _continuationDates.sort();
+                    });
+                    _checkConflicts();
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: isDark ? 0.15 : 0.08),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: accent.withValues(alpha: 0.3)),
+                    ),
+                    child: Text(
+                      '+$days days',
+                      style: GoogleFonts.plusJakartaSans(
+                        color: accent,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // Schedule summary card
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: isDark ? 0.12 : 0.06),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.calendar_month_rounded, size: 13, color: accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Dates: $allDatesFormatted',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickContinuationDate(int index) async {
+    final current = _continuationDates[index];
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: current,
+      firstDate: _startDate.add(const Duration(days: 1)),
+      lastDate: _startDate.add(const Duration(days: 365)),
+      helpText: 'EDIT CONTINUATION SHOOT DATE',
+    );
+    if (picked != null) {
+      setState(() {
+        _continuationDates[index] = picked;
+        _continuationDates.sort();
+      });
+      _checkConflicts();
+    }
   }
 
   @override
@@ -1001,15 +1438,19 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              _durationInDays > 1 ? Icons.date_range_rounded : Icons.today_rounded,
+                              _dateMode == _DateMode.continuesAfter
+                                  ? Icons.replay_rounded
+                                  : _durationInDays > 1 ? Icons.date_range_rounded : Icons.today_rounded,
                               size: 13,
                               color: context.accentColor,
                             ),
                             const SizedBox(width: 5),
                             Text(
-                              _durationInDays == 1
-                                  ? '1 Day Shoot'
-                                  : '$_durationInDays Days Shoot',
+                              _dateMode == _DateMode.continuesAfter
+                                  ? '${_continuationDates.length + 1} Sessions'
+                                  : _durationInDays == 1
+                                      ? '1 Day Shoot'
+                                      : '$_durationInDays Days Shoot',
                               style: TextStyle(
                                 color: context.accentColor,
                                 fontSize: 11.5,
@@ -1021,31 +1462,55 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  // Row 1: Start Date & End Date
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildPickerTile(
-                          context,
-                          icon: Icons.calendar_today_rounded,
-                          title: context.tr('Start Date'),
-                          value: DateFormat('d MMM yyyy').format(_startDate),
-                          onTap: _pickStartDate,
+                  const SizedBox(height: 10),
+                  // ── Date Mode Selector ──────────────────────────────────
+                  _buildDateModeSelector(context, accent, isDark, textMain, textMuted),
+                  const SizedBox(height: 10),
+                  // ── Date Pickers (conditional on mode) ─────────────────
+                  if (_dateMode == _DateMode.singleDay) ...[
+                    _buildPickerTile(
+                      context,
+                      icon: Icons.calendar_today_rounded,
+                      title: context.tr('Shoot Date'),
+                      value: DateFormat('d MMM yyyy').format(_startDate),
+                      onTap: _pickStartDate,
+                    ),
+                  ] else if (_dateMode == _DateMode.dateRange) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildPickerTile(
+                            context,
+                            icon: Icons.calendar_today_rounded,
+                            title: context.tr('Start Date'),
+                            value: DateFormat('d MMM yyyy').format(_startDate),
+                            onTap: _pickStartDate,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _buildPickerTile(
-                          context,
-                          icon: Icons.event_available_rounded,
-                          title: context.tr('End Date'),
-                          value: DateFormat('d MMM yyyy').format(_endDate),
-                          onTap: _pickEndDate,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _buildPickerTile(
+                            context,
+                            icon: Icons.event_available_rounded,
+                            title: context.tr('End Date'),
+                            value: DateFormat('d MMM yyyy').format(_effectiveEndDate),
+                            onTap: _pickEndDate,
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
+                      ],
+                    ),
+                  ] else ...[
+                    // continuesAfter mode
+                    _buildPickerTile(
+                      context,
+                      icon: Icons.calendar_today_rounded,
+                      title: context.tr('Initial Shoot Date'),
+                      value: DateFormat('d MMM yyyy').format(_startDate),
+                      onTap: _pickStartDate,
+                    ),
+                    const SizedBox(height: 10),
+                    _buildContinuesAfterSection(context, accent, isDark, textMain, textMuted),
+                  ],
                   const SizedBox(height: 10),
                   // Row 2: Daily Start Time & Daily End Time
                   Row(

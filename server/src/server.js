@@ -1,4 +1,5 @@
 const fs = require('fs');
+const http = require('http');
 const path = require('path');
 const dotenv = require('dotenv');
 
@@ -16,6 +17,7 @@ const { requestLogger } = require('./middleware/requestLogger');
 
 const { connectDb } = require('./config/db');
 const { ensurePlayReviewAccount, ensureAppleReviewAccount } = require('./services/playReviewAccountService');
+const { initSocket, getIo } = require('./services/socketService');
 const authRoutes = require('./routes/auth');
 const invoiceRoutes = require('./routes/invoices');
 const clientRoutes = require('./routes/clients');
@@ -24,13 +26,27 @@ const eventChildRoutes = require('./routes/eventChildren');
 const monthlySummaryRoutes = require('./routes/monthlySummaries');
 const photographerRoutes = require('./routes/photographers');
 const legalRoutes = require('./routes/legal');
+const chatInfraRoutes = require('./routes/chatInfrastructure');
+const photographerRequestRoutes = require('./routes/photographerRequests');
 
 const app = express();
+const server = http.createServer(app);
 app.set('trust proxy', 1);
 const openApiPath = path.join(__dirname, '..', '..', 'openapi.yaml');
 validateRuntimeConfig();
 const port = Number(process.env.PORT) || 5000;
 const allowedOrigins = parseCorsOrigins();
+
+initSocket(server, {
+  cors: {
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+      return callback(new Error('Origin is not allowed.'));
+    },
+    methods: ['GET', 'POST'],
+    credentials: true,
+  },
+});
 const authRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
@@ -120,11 +136,13 @@ app.get('/api/health/ready', async (_req, res) => {
 });
 
 app.use('/api/auth', authRateLimit, authRoutes);
+app.use('/api/chat', chatInfraRoutes);
 app.use('/api/invoices', invoiceRoutes);
 app.use('/api/clients', clientRoutes);
 app.use('/api/events', eventRoutes);
 app.use('/api/monthly-summaries', monthlySummaryRoutes);
 app.use('/api/photographers', photographerRoutes);
+app.use('/api/photographer-requests', photographerRequestRoutes);
 app.use('/api', eventChildRoutes);
 
 app.use((error, req, res, _next) => {
@@ -163,7 +181,7 @@ async function start() {
     if (appleReviewAccount) {
       logger.info('Apple review account is ready', { created: appleReviewAccount.created });
     }
-    app.listen(port, '0.0.0.0', () => {
+    server.listen(port, '0.0.0.0', () => {
       console.log(`Server running on port ${port}`);
       logger.info('API listening', {
         port,
@@ -181,4 +199,4 @@ if (require.main === module) {
   start();
 }
 
-module.exports = { app, start };
+module.exports = { app, server, start, getIo };

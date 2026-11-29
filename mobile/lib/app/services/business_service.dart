@@ -195,6 +195,7 @@ class BusinessService {
     'eventType': event.eventType,
     'startsAt': event.startsAt.toIso8601String(),
     if (event.endsAt != null) 'endsAt': event.endsAt!.toIso8601String(),
+    'additionalDates': event.additionalDates.map((d) => d.toIso8601String()).toList(),
     'startTime': event.startTime,
     'endTime': event.endTime,
     'location': event.location,
@@ -225,44 +226,7 @@ class BusinessService {
   };
 
   StudioEvent _eventFromJson(Map<String, dynamic> json) {
-    final payments = _list(
-      json['payments'],
-    ).map(PaymentRecord.fromJson).toList();
-    final expenses = _list(
-      json['expenses'],
-    ).map(ExpenseRecord.fromJson).toList();
-    final deliverables = _list(
-      json['deliverables'],
-    ).map(DeliverableTask.fromJson).toList();
-    return StudioEvent(
-      id: json['id'] as String? ?? '',
-      clientId: json['clientId'] as String?,
-      title: json['title'] as String? ?? '',
-      clientName: json['clientName'] as String? ?? '',
-      eventType: json['eventType'] as String? ?? '',
-      endsAt: json['endsAt'] != null
-          ? DateTime.tryParse(json['endsAt'] as String? ?? '')
-          : null,
-      startsAt:
-          DateTime.tryParse(json['startsAt'] as String? ?? '') ??
-          DateTime.now(),
-      startTime: json['startTime'] as String? ?? '10:00 AM',
-      endTime: json['endTime'] as String? ?? '04:00 PM',
-      location: json['location'] as String? ?? '',
-      latitude: (json['latitude'] as num?)?.toDouble(),
-      longitude: (json['longitude'] as num?)?.toDouble(),
-      status: EventStatus.values.firstWhere(
-        (item) => item.name == json['status'],
-        orElse: () => EventStatus.upcoming,
-      ),
-      totalAmount: (json['totalAmount'] as num?)?.toDouble() ?? 0,
-      amountReceived: (json['amountReceived'] as num?)?.toDouble(),
-      payments: payments,
-      expenses: expenses,
-      deliverables: deliverables,
-      notes: json['notes'] as String? ?? '',
-      receiptItems: List<String>.from(json['receiptItems'] as List<dynamic>? ?? []),
-    );
+    return StudioEvent.fromJson(json);
   }
 
   List<Map<String, dynamic>> _list(dynamic value) => value is List

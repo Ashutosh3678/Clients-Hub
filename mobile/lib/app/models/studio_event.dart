@@ -220,6 +220,7 @@ class StudioEvent {
     required this.eventType,
     required this.startsAt,
     this.endsAt,
+    this.additionalDates = const [],
     this.startTime = '10:00 AM',
     this.endTime = '04:00 PM',
     required this.location,
@@ -243,6 +244,10 @@ class StudioEvent {
   eventType; // Wedding, Maternity, Commercial, Newborn, Portrait, etc.
   final DateTime startsAt;
   final DateTime? endsAt;
+
+  /// Specific discontinuous / continuation dates for multi-day events
+  /// (e.g. Day 1 on 3rd, continues on 5th, 8th, 10th).
+  final List<DateTime> additionalDates;
   final String startTime;
   final String endTime;
   final String location;
@@ -258,22 +263,46 @@ class StudioEvent {
   final List<String> receiptItems;
 
 
-  /// Effective end date. If endsAt is null, falls back to startsAt (single-day event).
-  DateTime get effectiveEndsAt => endsAt ?? startsAt;
+  /// Effective end date. If additionalDates is present, returns the latest date.
+  /// If endsAt is null, falls back to startsAt (single-day event).
+  DateTime get effectiveEndsAt {
+    if (additionalDates.isNotEmpty) {
+      // additionalDates is the sole source of truth for multi-session events.
+      // We deliberately ignore endsAt here so a stale endsAt value cannot
+      // cause gap days to be rendered as a continuous range on the calendar.
+      DateTime latest = startsAt;
+      for (final d in additionalDates) {
+        if (d.isAfter(latest)) latest = d;
+      }
+      return latest;
+    }
+    return endsAt ?? startsAt;
+  }
 
   /// Duration of the event in days (inclusive: a 1-day event returns 1, 5-day returns 5).
   int get durationInDays {
+    if (additionalDates.isNotEmpty) {
+      return eventDays.length;
+    }
     final start = DateTime(startsAt.year, startsAt.month, startsAt.day);
     final end = DateTime(effectiveEndsAt.year, effectiveEndsAt.month, effectiveEndsAt.day);
     final diff = end.difference(start).inDays;
     return diff >= 0 ? diff + 1 : 1;
   }
 
-  /// Whether this shoot spans more than 1 day.
-  bool get isMultiDay => durationInDays > 1;
+  /// Whether this shoot spans more than 1 day or has multiple sessions.
+  bool get isMultiDay => durationInDays > 1 || additionalDates.isNotEmpty;
 
-  /// Returns every distinct calendar day in the event's date range.
+  /// Returns every distinct calendar day in the event's schedule.
   List<DateTime> get eventDays {
+    if (additionalDates.isNotEmpty) {
+      final daysSet = <DateTime>{
+        DateTime(startsAt.year, startsAt.month, startsAt.day),
+        ...additionalDates.map((d) => DateTime(d.year, d.month, d.day)),
+      };
+      final sorted = daysSet.toList()..sort();
+      return sorted;
+    }
     final start = DateTime(startsAt.year, startsAt.month, startsAt.day);
     final days = <DateTime>[];
     for (int i = 0; i < durationInDays; i++) {
@@ -282,17 +311,32 @@ class StudioEvent {
     return days;
   }
 
-  /// Checks if [day] falls within this event's date range (inclusive).
+  /// Checks if [day] falls on this event (either on specific session dates or in date range).
   bool isOccurringOn(DateTime day) {
     final target = DateTime(day.year, day.month, day.day);
+    if (additionalDates.isNotEmpty) {
+      final start = DateTime(startsAt.year, startsAt.month, startsAt.day);
+      if (target == start) return true;
+      return additionalDates.any(
+        (d) => d.year == target.year && d.month == target.month && d.day == target.day,
+      );
+    }
     final start = DateTime(startsAt.year, startsAt.month, startsAt.day);
     final end = DateTime(effectiveEndsAt.year, effectiveEndsAt.month, effectiveEndsAt.day);
     return !target.isBefore(start) && !target.isAfter(end);
   }
 
-  /// Formatted date range: e.g. "1 Nov 2026 - 5 Nov 2026 (5 Days)" or "1 Nov 2026".
+  /// Formatted date range: e.g. "3 Nov, 5 Nov, 8 Nov (3 Days)" or "1 Nov - 5 Nov (5 Days)".
   String dateRangeFormatted([String format = 'd MMM yyyy']) {
     final startStr = DateFormat(format).format(startsAt);
+    if (additionalDates.isNotEmpty) {
+      final allSorted = eventDays;
+      if (allSorted.length <= 3) {
+        return '${allSorted.map((d) => DateFormat(format).format(d)).join(", ")} (${allSorted.length} Sessions)';
+      }
+      final endStr = DateFormat(format).format(allSorted.last);
+      return '$startStr ... $endStr (${allSorted.length} Sessions)';
+    }
     if (!isMultiDay) return startStr;
     final endStr = DateFormat(format).format(effectiveEndsAt);
     return '$startStr - $endStr ($durationInDays Days)';
@@ -482,6 +526,7 @@ class StudioEvent {
     DateTime? startsAt,
     DateTime? endsAt,
     bool clearEndsAt = false,
+    List<DateTime>? additionalDates,
     String? startTime,
     String? endTime,
     String? location,
@@ -505,6 +550,7 @@ class StudioEvent {
       eventType: eventType ?? this.eventType,
       startsAt: startsAt ?? this.startsAt,
       endsAt: clearEndsAt ? null : endsAt ?? this.endsAt,
+      additionalDates: additionalDates ?? this.additionalDates,
       startTime: startTime ?? this.startTime,
       endTime: endTime ?? this.endTime,
       location: location ?? this.location,
@@ -529,6 +575,7 @@ class StudioEvent {
     'eventType': eventType,
     'startsAt': startsAt.toIso8601String(),
     'endsAt': endsAt?.toIso8601String(),
+    'additionalDates': additionalDates.map((item) => item.toIso8601String()).toList(),
     'startTime': startTime,
     'endTime': endTime,
     'location': location,
@@ -563,6 +610,10 @@ class StudioEvent {
               DeliverableTask.fromJson(Map<String, dynamic>.from(item as Map)),
         )
         .toList();
+    final additionalDates = (json['additionalDates'] as List<dynamic>? ?? [])
+        .map((item) => DateTime.tryParse(item?.toString() ?? '')?.toLocal())
+        .whereType<DateTime>()
+        .toList();
     final statusName = json['status'] as String? ?? EventStatus.upcoming.name;
     final status = EventStatus.values.firstWhere(
       (item) => item.name == statusName,
@@ -575,9 +626,12 @@ class StudioEvent {
       clientName: json['clientName'] as String? ?? '',
       eventType: json['eventType'] as String? ?? '',
       startsAt:
-          DateTime.tryParse(json['startsAt'] as String? ?? '') ??
+          DateTime.tryParse(json['startsAt'] as String? ?? '')?.toLocal() ??
           DateTime.now(),
-      endsAt: json['endsAt'] != null ? DateTime.tryParse(json['endsAt'] as String? ?? '') : null,
+      endsAt: json['endsAt'] != null
+          ? DateTime.tryParse(json['endsAt'] as String? ?? '')?.toLocal()
+          : null,
+      additionalDates: additionalDates,
       startTime: json['startTime'] as String? ?? '10:00 AM',
       endTime: json['endTime'] as String? ?? '04:00 PM',
       location: json['location'] as String? ?? '',

@@ -300,6 +300,144 @@ async function searchPhotographers({ userId, location, query, state, district, c
   return scored.slice(0, Number(limit) || 50).map((item) => item.doc);
 }
 
+function calculateDistanceKm(lat1, lon1, lat2, lon2) {
+  if (
+    lat1 === null || lat1 === undefined ||
+    lon1 === null || lon1 === undefined ||
+    lat2 === null || lat2 === undefined ||
+    lon2 === null || lon2 === undefined
+  ) {
+    return null;
+  }
+  const nLat1 = Number(lat1);
+  const nLon1 = Number(lon1);
+  const nLat2 = Number(lat2);
+  const nLon2 = Number(lon2);
+  if (isNaN(nLat1) || isNaN(nLon1) || isNaN(nLat2) || isNaN(nLon2)) return null;
+
+  const R = 6371; // Earth's mean radius in km
+  const dLat = (nLat2 - nLat1) * (Math.PI / 180);
+  const dLon = (nLon2 - nLon1) * (Math.PI / 180);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(nLat1 * (Math.PI / 180)) *
+      Math.cos(nLat2 * (Math.PI / 180)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Math.round(R * c * 100) / 100;
+}
+
+/**
+ * Finds all active photographers located in or near the requested location.
+ */
+async function findNearbyPhotographersForRequest({
+  excludeUserId,
+  latitude,
+  longitude,
+  city = '',
+  district = '',
+  state = '',
+  name = '',
+  displayName = '',
+  maxDistanceKm = 100,
+}) {
+  if (memoryUsers.enabled) {
+    return memoryUsers.findNearbyPhotographersForRequest
+      ? memoryUsers.findNearbyPhotographersForRequest({
+          excludeUserId,
+          city,
+          district,
+          name,
+          displayName,
+        })
+      : [];
+  }
+
+  const originLat = Number(latitude);
+  const originLng = Number(longitude);
+  const hasOriginCoords =
+    !isNaN(originLat) && !isNaN(originLng) && originLat !== 0 && originLng !== 0;
+
+  const normCity = String(city || '').trim().toLowerCase();
+  const normDistrict = String(district || '').trim().toLowerCase();
+  const normState = String(state || '').trim().toLowerCase();
+  const normName = String(name || '').trim().toLowerCase();
+  const normDisplayName = String(displayName || '').trim().toLowerCase();
+
+  const locationTokens = `${normCity} ${normDistrict} ${normName} ${normDisplayName}`
+    .split(/[\s,]+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3);
+
+  const baseFilter = {
+    isReviewAccount: { $ne: true },
+  };
+  if (excludeUserId) {
+    baseFilter._id = { $ne: excludeUserId };
+  }
+
+  const candidates = await User.find(baseFilter).select(
+    'username studioName ownerName city district state latitude longitude',
+  );
+
+  const matched = [];
+
+  for (const user of candidates) {
+    let isMatch = false;
+
+    // 1. Proximity check if both coordinates exist
+    if (hasOriginCoords && user.latitude && user.longitude) {
+      const dist = calculateDistanceKm(originLat, originLng, user.latitude, user.longitude);
+      if (dist !== null && dist <= maxDistanceKm) {
+        isMatch = true;
+      }
+    }
+
+    // 2. City / District / State hierarchy matching
+    if (!isMatch) {
+      const uCity = String(user.city || '').trim().toLowerCase();
+      const uDistrict = String(user.district || '').trim().toLowerCase();
+      const uState = String(user.state || '').trim().toLowerCase();
+
+      if (
+        uCity &&
+        (uCity === normCity ||
+          normName.includes(uCity) ||
+          normDisplayName.includes(uCity) ||
+          (normCity && uCity.includes(normCity)) ||
+          locationTokens.some((tok) => uCity.includes(tok) || tok.includes(uCity)))
+      ) {
+        isMatch = true;
+      } else if (
+        uDistrict &&
+        (uDistrict === normDistrict ||
+          normName.includes(uDistrict) ||
+          normDisplayName.includes(uDistrict) ||
+          (normDistrict && uDistrict.includes(normDistrict)) ||
+          locationTokens.some((tok) => uDistrict.includes(tok) || tok.includes(uDistrict)))
+      ) {
+        isMatch = true;
+      } else if (uState && normState && uState === normState) {
+        if (!normCity && !normDistrict) {
+          isMatch = true;
+        }
+      }
+    }
+
+    if (isMatch) {
+      matched.push({
+        id: user._id.toString(),
+        username: user.username,
+        studioName: user.studioName || user.ownerName || user.username,
+        city: user.city || '',
+      });
+    }
+  }
+
+  return matched;
+}
+
 module.exports = {
   findByPhone,
   findByUsername,
@@ -311,4 +449,5 @@ module.exports = {
   updateUser,
   deleteUserAccount,
   searchPhotographers,
+  findNearbyPhotographersForRequest,
 };
