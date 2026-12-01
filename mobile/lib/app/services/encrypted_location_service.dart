@@ -98,7 +98,32 @@ class EncryptedLocationService {
   /// Opens the shared location in the user's default map app (Apple Maps / Google Maps),
   /// falling back to OpenStreetMap / web Google Maps if geo URI cannot be launched.
   Future<bool> openLocationInMaps(EncryptedLocation location) async {
-    // 1. Try geo: URI (native maps app on Android/iOS)
+    // 1. Google Maps app on iOS (the https link below would open Safari).
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      final appUri = Uri.parse(
+        'comgooglemaps://?q=${location.latitude},${location.longitude}&center=${location.latitude},${location.longitude}&zoom=16',
+      );
+      try {
+        if (await launchUrl(appUri, mode: LaunchMode.externalApplication)) {
+          return true;
+        }
+      } catch (_) {
+        // Google Maps app not installed.
+      }
+    }
+
+    // 2. Google Maps link — Android hands it to the Google Maps app;
+    //    elsewhere it opens Google Maps in the browser.
+    final webUri = location.toMapWebUri();
+    try {
+      if (await launchUrl(webUri, mode: LaunchMode.externalApplication)) {
+        return true;
+      }
+    } catch (e) {
+      debugPrint('[EncryptedLocationService] web maps URI launch failed: $e');
+    }
+
+    // 3. Any installed maps app via geo: URI
     final geoUri = location.toGeoUri();
     try {
       if (await canLaunchUrl(geoUri)) {
@@ -106,16 +131,6 @@ class EncryptedLocationService {
       }
     } catch (e) {
       debugPrint('[EncryptedLocationService] geo: URI launch failed: $e');
-    }
-
-    // 2. Try Google Maps Web fallback
-    final webUri = location.toMapWebUri();
-    try {
-      if (await canLaunchUrl(webUri)) {
-        return await launchUrl(webUri, mode: LaunchMode.externalApplication);
-      }
-    } catch (e) {
-      debugPrint('[EncryptedLocationService] web maps URI launch failed: $e');
     }
 
     // 3. Try OpenStreetMap fallback

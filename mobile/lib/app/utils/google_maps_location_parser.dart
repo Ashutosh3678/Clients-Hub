@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
+import '../services/maps_api_service.dart';
+
 class ParsedCoordinates {
   const ParsedCoordinates({
     required this.latitude,
@@ -423,6 +425,19 @@ class GoogleMapsLocationParser {
 
   /// Fallback: Geocode place name extracted from `/place/Place+Name/` URL path
   Future<ParsedCoordinates?> _geocodePlaceName(String placeName) async {
+    // Google Maps (via our server) knows the exact pin for a Google place name.
+    final maps = MapsApiService.instance;
+    if (maps.isAvailable) {
+      final place = await maps.geocode(placeName);
+      if (place != null) {
+        return ParsedCoordinates(
+          latitude: place.latitude,
+          longitude: place.longitude,
+          placeName: placeName,
+          source: 'google_geocode',
+        );
+      }
+    }
     try {
       final uri = Uri.parse(
         'https://nominatim.openstreetmap.org/search?q=${Uri.encodeComponent(placeName)}&format=json&limit=1',
@@ -458,6 +473,13 @@ class GoogleMapsLocationParser {
     double latitude,
     double longitude,
   ) async {
+    // 0. Google Maps reverse geocoding via our server (most accurate).
+    final maps = MapsApiService.instance;
+    if (maps.isAvailable) {
+      final google = await maps.reverseGeocode(latitude, longitude);
+      if (google != null) return google;
+    }
+
     // 1. Try OpenStreetMap Nominatim with addressdetails=1
     try {
       final uri = Uri.parse(

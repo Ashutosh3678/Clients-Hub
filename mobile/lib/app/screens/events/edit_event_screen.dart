@@ -38,6 +38,7 @@ import '../../widgets/studio_app_bar.dart';
 import '../../widgets/studio_button.dart';
 
 import '../../widgets/studio_text_field.dart';
+import '../../utils/title_case_formatter.dart';
 
 
 
@@ -2027,6 +2028,8 @@ class _EditEventScreenState extends State<EditEventScreen> {
                     padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
 
                     child: TextField(
+inputFormatters: const [TitleCaseTextFormatter()],
+textCapitalization: TextCapitalization.words,
 
                       onChanged: (v) => setSheetState(() => query = v),
 
@@ -2620,6 +2623,8 @@ class _EditEventScreenState extends State<EditEventScreen> {
                 Expanded(
 
                   child: TextFormField(
+inputFormatters: const [TitleCaseTextFormatter()],
+textCapitalization: TextCapitalization.words,
 
                     controller: _receiptItemControllers[index],
 

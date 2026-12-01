@@ -15,6 +15,7 @@ import '../../utils/app_snackbar.dart';
 import '../../utils/validators.dart';
 import '../../widgets/studio_button.dart';
 import '../../widgets/studio_text_field.dart';
+import '../../utils/title_case_formatter.dart';
 
 /// Records a shoot that already happened. Mirrors the "Create New Event"
 /// sheet, but the date is in the past, payments/expenses are entered directly
@@ -675,6 +676,8 @@ class _AddPastEventSheetState extends State<AddPastEventSheet> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: TextField(
+                      inputFormatters: const [TitleCaseTextFormatter()],
+                      textCapitalization: TextCapitalization.words,
                       onChanged: (v) => setModal(() => query = v),
                       decoration: const InputDecoration(
                         hintText: 'Search by name or phone',

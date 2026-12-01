@@ -13,6 +13,7 @@ import '../../widgets/payment_proof_preview.dart';
 import '../../widgets/event_status_badge.dart';
 import 'event_details_screen.dart';
 import '../../routes/smooth_page_route.dart';
+import '../../utils/title_case_formatter.dart';
 
 class PastEventsScreen extends StatefulWidget {
   const PastEventsScreen({super.key});
@@ -360,6 +361,8 @@ class _PastEventsScreenState extends State<PastEventsScreen> {
                         children: [
                           Expanded(
                             child: TextField(
+                              inputFormatters: const [TitleCaseTextFormatter()],
+                              textCapitalization: TextCapitalization.words,
                               controller: _searchController,
                               onChanged: (_) => setState(() {}),
                               style: TextStyle(color: textMain, fontSize: 14),

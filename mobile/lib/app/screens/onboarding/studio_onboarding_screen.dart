@@ -49,6 +49,7 @@ class _StudioOnboardingScreenState extends State<StudioOnboardingScreen> {
   late final TextEditingController _locationSearch;
   double? _studioLatitude;
   double? _studioLongitude;
+  String? _studioPlaceId;
   bool _uploadingLogo = false;
   List<String> _selectedCategories = [];
 
@@ -57,7 +58,7 @@ class _StudioOnboardingScreenState extends State<StudioOnboardingScreen> {
     super.initState();
     final auth = context.read<AuthProvider>();
     final user = auth.user;
-    final hasVerifiedMaps = auth.hasVerifiedGoogleMaps;
+    final hasVerifiedMaps = auth.isLocationVerified;
     _studioName = TextEditingController(text: user?.studioName ?? '');
     _ownerName = TextEditingController(text: user?.ownerName ?? '');
     _username = TextEditingController(text: user?.username ?? '');
@@ -236,6 +237,12 @@ class _StudioOnboardingScreenState extends State<StudioOnboardingScreen> {
     };
     if (_studioLatitude != null) payload['latitude'] = _studioLatitude;
     if (_studioLongitude != null) payload['longitude'] = _studioLongitude;
+    if (_studioLatitude != null && _studioLongitude != null) {
+      // Locations can only be picked through Google Maps search or a
+      // Google Maps link, so the server marks the studio as verified.
+      payload['locationVerified'] = true;
+      if (_studioPlaceId != null) payload['locationPlaceId'] = _studioPlaceId;
+    }
     final ok = await auth.updateProfile(payload);
     if (!mounted) return;
     if (ok) {
@@ -447,7 +454,7 @@ class _StudioOnboardingScreenState extends State<StudioOnboardingScreen> {
                         const SizedBox(height: 14),
                         // Studio Location — geocodes venue to lat/lng automatically
                         LocationSearchField(
-                          label: 'Studio Location',
+                          label: 'Studio Location *',
                           hint: 'Search studio address or venue…',
                           controller: _locationSearch,
                           initialLatitude: _studioLatitude,
@@ -456,6 +463,7 @@ class _StudioOnboardingScreenState extends State<StudioOnboardingScreen> {
                             setState(() {
                               _studioLatitude = result.latitude;
                               _studioLongitude = result.longitude;
+                              _studioPlaceId = result.placeId;
                               if (result.country != null && result.country!.trim().isNotEmpty) {
                                 _country.text = result.country!.trim();
                               }

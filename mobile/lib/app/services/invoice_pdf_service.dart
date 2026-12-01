@@ -102,38 +102,61 @@ class InvoicePdfService {
     final socials = _socialLinks(studio);
     final hasUpi = invoice.upiId.trim().isNotEmpty;
 
+    const pageFormat = PdfPageFormat.a4;
+    const margin = pw.EdgeInsets.fromLTRB(32, 26, 32, 22);
+    final contentWidth = pageFormat.width - margin.horizontal;
+
+    final content = pw.Column(
+      crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+      children: [
+        _header(studio, studioName, logo),
+        pw.SizedBox(height: 10),
+        pw.Container(height: 0.8, color: _line),
+        pw.SizedBox(height: 12),
+        _clientAndSummary(invoice),
+        pw.SizedBox(height: 12),
+        _tableHeader(),
+        ..._tableRows(invoice),
+        pw.SizedBox(height: 10),
+        _totals(invoice),
+        if (hasUpi || qr != null) ...[
+          pw.SizedBox(height: 10),
+          _payment(invoice, qr),
+        ],
+        if (socials.isNotEmpty) ...[
+          pw.SizedBox(height: 10),
+          _viewMyWork(socials),
+        ],
+        pw.SizedBox(height: 10),
+        _terms(invoice),
+      ],
+    );
+
+    // One page, always. The content is laid out at full width with no height
+    // limit and then scaled down only if it is taller than the page (e.g. a
+    // very long list of deliverables), so it can never spill onto page 2.
     final document = pw.Document();
     document.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.fromLTRB(32, 26, 32, 24),
+      pw.Page(
+        pageFormat: pageFormat,
+        margin: margin,
         theme: pw.ThemeData.withFont(
           base: pw.Font.helvetica(),
           bold: pw.Font.helveticaBold(),
         ),
-        footer: (context) => _footer(context, studioName),
-        build: (context) => [
-          _header(studio, studioName, logo, socials),
-          pw.SizedBox(height: 12),
-          pw.Container(height: 0.8, color: _line),
-          pw.SizedBox(height: 14),
-          _clientAndSummary(invoice),
-          pw.SizedBox(height: 14),
-          _tableHeader(),
-          ..._tableRows(invoice),
-          pw.SizedBox(height: 12),
-          _totals(invoice),
-          if (hasUpi || qr != null) ...[
-            pw.SizedBox(height: 12),
-            _payment(invoice, qr),
+        build: (context) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.stretch,
+          children: [
+            pw.Expanded(
+              child: pw.FittedBox(
+                fit: pw.BoxFit.scaleDown,
+                alignment: pw.Alignment.topCenter,
+                child: pw.SizedBox(width: contentWidth, child: content),
+              ),
+            ),
+            _footer(studioName),
           ],
-          if (socials.isNotEmpty) ...[
-            pw.SizedBox(height: 12),
-            _viewMyWork(socials),
-          ],
-          pw.SizedBox(height: 12),
-          _terms(invoice),
-        ],
+        ),
       ),
     );
     return document.save();
@@ -141,11 +164,13 @@ class InvoicePdfService {
 
   // ---------------------------------------------------------------- Header
 
+  /// Logo on the left; studio name, specialty and contact details use the
+  /// full remaining width so nothing wraps letter-by-letter. Social links
+  /// live in the "View my work" strip instead of competing for header space.
   static pw.Widget _header(
     User? studio,
     String studioName,
     pw.ImageProvider? logo,
-    List<_SocialLink> socials,
   ) {
     final specialties = studio?.specialties.trim() ?? '';
     final location = _joinNonEmpty([studio?.address, studio?.city], ', ');
@@ -153,65 +178,44 @@ class InvoicePdfService {
     final email = studio?.email.trim() ?? '';
 
     return pw.Row(
-      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      crossAxisAlignment: pw.CrossAxisAlignment.center,
       children: [
         _logoBox(logo, studioName),
-        pw.SizedBox(width: 18),
+        pw.SizedBox(width: 16),
         pw.Expanded(
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.start,
             children: [
               _studioTitle(studioName.isEmpty ? 'Your Studio' : studioName),
               if (specialties.isNotEmpty) ...[
-                pw.SizedBox(height: 5),
+                pw.SizedBox(height: 4),
                 pw.Text(
                   specialties.toUpperCase(),
-                  style: pw.TextStyle(
+                  maxLines: 1,
+                  style: const pw.TextStyle(
                     color: _body,
                     fontSize: 7.5,
                     letterSpacing: 2.2,
                   ),
                 ),
               ],
-              pw.SizedBox(height: 9),
-              if (location.isNotEmpty) _iconLine(_Svg.pin, location),
-              if (phone.isNotEmpty) _iconLine(_Svg.phone, phone),
-              if (email.isNotEmpty) _iconLine(_Svg.mail, email),
+              pw.SizedBox(height: 8),
+              if (location.isNotEmpty)
+                _iconLine(_Svg.pin, location, maxLines: 2),
+              if (phone.isNotEmpty || email.isNotEmpty)
+                pw.Wrap(
+                  spacing: 18,
+                  runSpacing: 2,
+                  children: [
+                    if (phone.isNotEmpty)
+                      _iconLine(_Svg.phone, phone, shrink: true),
+                    if (email.isNotEmpty)
+                      _iconLine(_Svg.mail, email, shrink: true),
+                  ],
+                ),
             ],
           ),
         ),
-        if (socials.isNotEmpty) ...[
-          pw.Container(
-            width: 0.8,
-            height: 78,
-            color: _line,
-            margin: const pw.EdgeInsets.symmetric(horizontal: 16),
-          ),
-          pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              pw.SizedBox(height: 6),
-              ...socials.map(
-                (link) => pw.Padding(
-                  padding: const pw.EdgeInsets.only(bottom: 9),
-                  child: pw.UrlLink(
-                    destination: link.url,
-                    child: pw.Row(
-                      children: [
-                        pw.SvgImage(svg: link.icon, width: 12, height: 12),
-                        pw.SizedBox(width: 8),
-                        pw.Text(
-                          link.display,
-                          style: const pw.TextStyle(color: _body, fontSize: 9),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
       ],
     );
   }
@@ -220,11 +224,14 @@ class InvoicePdfService {
     final words = name.toUpperCase().split(RegExp(r'\s+'));
     final style = pw.TextStyle(
       color: _ink,
-      fontSize: 24,
+      fontSize: 22,
       fontWeight: pw.FontWeight.bold,
     );
-    if (words.length < 2) return pw.Text(words.first, style: style);
+    if (words.length < 2) {
+      return pw.Text(words.first, style: style, maxLines: 2);
+    }
     return pw.RichText(
+      maxLines: 2,
       text: pw.TextSpan(
         style: style,
         children: [
@@ -239,7 +246,7 @@ class InvoicePdfService {
   }
 
   static pw.Widget _logoBox(pw.ImageProvider? logo, String studioName) {
-    const size = 82.0;
+    const size = 72.0;
     if (logo != null) {
       return pw.Container(
         width: size,
@@ -501,34 +508,37 @@ class InvoicePdfService {
   }
 
   static List<pw.Widget> _tableRows(Invoice invoice) {
-  final items = invoice.deliverables;
+    final items = invoice.deliverables;
 
-  if (items.isEmpty) {
+    if (items.isEmpty) {
+      return [_tableRow(index: '-', name: 'No items added', amount: '-')];
+    }
+
+    // Long lists use tighter rows so the page needs little or no scaling.
+    final compact = items.length > 10;
     return [
-      _tableRow(index: '-', name: 'No items added', amount: '-'),
+      for (var i = 0; i < items.length; i++)
+        _tableRow(
+          index: '${i + 1}',
+          name: items[i].name,
+          amount: items[i].cost > 0 ? _money.format(items[i].cost) : '',
+          compact: compact,
+        ),
     ];
   }
-
-  return [
-    for (var i = 0; i < items.length; i++)
-      _tableRow(
-        index: '${i + 1}',
-        name: items[i].name,
-        amount: items[i].cost > 0
-            ? _money.format(items[i].cost)
-            : '',
-      ),
-  ];
-}
 
   static pw.Widget _tableRow({
     required String index,
     required String name,
     required String amount,
+    bool compact = false,
   }) {
-    const style = pw.TextStyle(color: _ink, fontSize: 9.5);
+    final style = pw.TextStyle(color: _ink, fontSize: compact ? 8.5 : 9.5);
     return pw.Container(
-      padding: const pw.EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: pw.EdgeInsets.symmetric(
+        horizontal: 12,
+        vertical: compact ? 3.5 : 8,
+      ),
       decoration: const pw.BoxDecoration(
         border: pw.Border(
           left: pw.BorderSide(color: _line, width: 0.8),
@@ -876,7 +886,7 @@ class InvoicePdfService {
           ? (Validators.parseUrl(raw)?.toString() ?? raw)
           : '$prefix$name';
       final display = isUrl
-          ? raw.replaceFirst(RegExp(r'^https?://(www\.)?'), '')
+          ? _displayForUrl(url, handle: prefix != null)
           : '@$name';
       links.add(_SocialLink(label, caption, display, url, icon));
     }
@@ -901,6 +911,26 @@ class InvoicePdfService {
     return links;
   }
 
+  /// Short, readable label for a profile link. Drops the scheme, "www.",
+  /// query strings (e.g. Instagram's "?igsh=…" share tracking) and trailing
+  /// slashes. Social profiles show as "@handle"; websites as their host.
+  static String _displayForUrl(String url, {required bool handle}) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty) {
+      return url
+          .replaceFirst(RegExp(r'^https?://(www\.)?'), '')
+          .split('?')
+          .first;
+    }
+    final host = uri.host.replaceFirst(RegExp(r'^www\.'), '');
+    final segments = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (handle && segments.isNotEmpty) {
+      final last = segments.last;
+      return last.startsWith('@') ? last : '@$last';
+    }
+    return segments.isEmpty ? host : '$host/${segments.join('/')}';
+  }
+
   // ----------------------------------------------------------------- Terms
 
   static pw.Widget _terms(Invoice invoice) {
@@ -918,7 +948,6 @@ class InvoicePdfService {
       ],
     };
 
-    // Wrapped in a Container so MultiPage moves the block as a whole.
     return pw.Container(
       child: pw.Column(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
@@ -965,54 +994,48 @@ class InvoicePdfService {
 
   // ---------------------------------------------------------------- Footer
 
-  static pw.Widget _footer(pw.Context context, String studioName) {
+  static pw.Widget _footer(String studioName) {
     return pw.Container(
-      margin: const pw.EdgeInsets.only(top: 14),
-      padding: const pw.EdgeInsets.only(top: 12),
+      margin: const pw.EdgeInsets.only(top: 10),
+      padding: const pw.EdgeInsets.only(top: 10),
       decoration: const pw.BoxDecoration(
         border: pw.Border(top: pw.BorderSide(color: _line, width: 0.8)),
       ),
-      child: pw.Row(
-        children: [
-          pw.Expanded(
-            child: pw.Text(
-              studioName.isEmpty
-                  ? 'Thank you for trusting us with your story.'
-                  : 'Thank you for trusting $studioName with your story.',
-              style: const pw.TextStyle(color: _body, fontSize: 9),
-            ),
-          ),
-          pw.Container(
-            width: 0.8,
-            height: 14,
-            color: _line,
-            margin: const pw.EdgeInsets.symmetric(horizontal: 18),
-          ),
-          pw.Text(
-            'Page ${context.pageNumber} of ${context.pagesCount}',
-            style: const pw.TextStyle(color: _muted, fontSize: 8.5),
-          ),
-        ],
+      child: pw.Text(
+        studioName.isEmpty
+            ? 'Thank you for trusting us with your story.'
+            : 'Thank you for trusting $studioName with your story.',
+        textAlign: pw.TextAlign.center,
+        style: const pw.TextStyle(color: _body, fontSize: 9),
       ),
     );
   }
 
   // --------------------------------------------------------------- Helpers
 
-  static pw.Widget _iconLine(String icon, String text, {double size = 9}) {
+  /// Icon + text. [shrink] sizes the row to its text (for use inside Wrap);
+  /// otherwise the text takes the remaining width and wraps up to [maxLines].
+  static pw.Widget _iconLine(
+    String icon,
+    String text, {
+    double size = 9,
+    bool shrink = false,
+    int maxLines = 2,
+  }) {
+    final label = pw.Text(
+      text,
+      maxLines: maxLines,
+      style: pw.TextStyle(color: _body, fontSize: size),
+    );
     return pw.Padding(
-      padding: const pw.EdgeInsets.only(bottom: 5),
+      padding: const pw.EdgeInsets.only(bottom: 4),
       child: pw.Row(
+        mainAxisSize: shrink ? pw.MainAxisSize.min : pw.MainAxisSize.max,
         crossAxisAlignment: pw.CrossAxisAlignment.center,
         children: [
           pw.SvgImage(svg: icon, width: size + 1, height: size + 1),
-          pw.SizedBox(width: 10),
-          pw.Flexible(
-            child: pw.Text(
-              text,
-              style: pw.TextStyle(color: _body, fontSize: size),
-            ),
-          ),
+          pw.SizedBox(width: 7),
+          shrink ? label : pw.Flexible(child: label),
         ],
       ),
     );
@@ -1102,7 +1125,8 @@ class InvoicePdfService {
     final name = fileName(invoice, studio: studio);
     final message =
         '${_documentLabel(invoice)} ${invoice.number} for ${invoice.contactName}';
-    final safeOrigin = sharePositionOrigin ?? const Rect.fromLTWH(0, 0, 100, 100);
+    final safeOrigin =
+        sharePositionOrigin ?? const Rect.fromLTWH(0, 0, 100, 100);
     try {
       final tempPath = await writeTempPdf(data, name);
       final files = tempPath == null

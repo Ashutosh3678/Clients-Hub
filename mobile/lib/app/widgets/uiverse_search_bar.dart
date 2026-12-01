@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../theme/app_colors.dart';
+import '../utils/title_case_formatter.dart';
 
 /// Pixel-perfect Flutter port of the satyamchaudharydev Uiverse.io animated search input.
 /// Features:
@@ -185,6 +186,8 @@ class _UiverseSearchBarState extends State<UiverseSearchBar>
                   // Text Field
                   Expanded(
                     child: TextField(
+                      inputFormatters: const [TitleCaseTextFormatter()],
+                      textCapitalization: TextCapitalization.words,
                       controller: widget.controller,
                       focusNode: _effectiveFocusNode,
                       style: textStyle,

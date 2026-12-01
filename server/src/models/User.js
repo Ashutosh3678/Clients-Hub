@@ -56,6 +56,15 @@ const userSchema = new mongoose.Schema(
     logoUrl: { type: String, default: '' },
     paymentQrUrl: { type: String, default: '' },
     isReviewAccount: { type: Boolean, default: false },
+    // Set when the studio location was picked from Google Maps in the app.
+    // Users without it are "legacy" (location typed or guessed from text)
+    // and are asked to re-pick their location on every app open.
+    locationVerifiedAt: { type: Date, default: null },
+    locationPlaceId: { type: String, default: '', trim: true },
+    // Denormalised from the Review collection (see reviewService) so Discover
+    // listings can show ratings without an extra query per photographer.
+    ratingAverage: { type: Number, default: 0, min: 0, max: 5 },
+    ratingCount: { type: Number, default: 0, min: 0 },
   },
   {
     timestamps: true,
@@ -76,6 +85,9 @@ userSchema.index(
   { appleId: 1 },
   { unique: true, partialFilterExpression: { appleId: { $type: 'string', $gt: '' } } },
 );
+
+// "Near me" bounding-box queries (see userRepository.findPhotographersNear).
+userSchema.index({ latitude: 1, longitude: 1 });
 
 userSchema.statics.migrateIndexes = async function migrateIndexes() {
   let existing = [];
@@ -129,6 +141,9 @@ userSchema.methods.toPublicJSON = function toPublicJSON() {
     paymentQrUrl: this.paymentQrUrl || '',
     googleId: this.googleId || '',
     appleId: this.appleId || '',
+    locationVerified: Boolean(this.locationVerifiedAt),
+    ratingAverage: typeof this.ratingAverage === 'number' ? this.ratingAverage : 0,
+    ratingCount: typeof this.ratingCount === 'number' ? this.ratingCount : 0,
   };
 };
 

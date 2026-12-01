@@ -32,8 +32,9 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   int _index = 0;
+  bool _locationPromptOpen = false;
   StreamSubscription<EncryptedNotificationPayload>? _notificationSub;
 
   late final List<Widget> _pages = const [
@@ -53,21 +54,16 @@ class _AppShellState extends State<AppShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final auth = context.read<AuthProvider>();
       if (auth.token != null && auth.token!.isNotEmpty) {
         PhotographerService.preloadIfEmpty(auth.token!);
       }
-      final user = auth.user;
-      // Show a location prompt only for existing users who have filled their
-      // basic profile but haven't linked a Google Maps location yet.
-      if (user != null &&
-          user.hasBasicProfileFilled &&
-          !user.hasVerifiedLocation &&
-          !auth.hasVerifiedGoogleMaps) {
-        _showLocationPrompt();
-      }
+      // Legacy users (no Google Maps studio location) are asked on every
+      // app open — here at launch, and on resume (didChangeAppLifecycleState).
+      _maybeShowLocationPrompt();
 
       // Phase 4N: Subscribe to notification taps and route to the conversation.
       final chat = context.read<ChatProvider?>();
@@ -105,12 +101,34 @@ class _AppShellState extends State<AppShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notificationSub?.cancel();
     super.dispose();
   }
 
-  void _showLocationPrompt() {
-    showModalBottomSheet(
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _maybeShowLocationPrompt();
+  }
+
+  /// Shows the "update your studio location" prompt to users who completed
+  /// their profile but never picked their location on Google Maps.
+  void _maybeShowLocationPrompt() {
+    if (!mounted || _locationPromptOpen) return;
+    final auth = context.read<AuthProvider>();
+    final user = auth.user;
+    if (user == null || !user.hasBasicProfileFilled || !auth.needsLocationUpdate) {
+      return;
+    }
+    // Not while another screen (e.g. Profile, where they are fixing it) is
+    // on top of the shell.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    _showLocationPrompt();
+  }
+
+  Future<void> _showLocationPrompt() async {
+    _locationPromptOpen = true;
+    await showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isDismissible: true,
@@ -239,6 +257,7 @@ class _AppShellState extends State<AppShell> {
         );
       },
     );
+    _locationPromptOpen = false;
   }
 
   @override

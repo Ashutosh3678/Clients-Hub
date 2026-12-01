@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../theme/app_colors.dart';
+import '../utils/title_case_formatter.dart';
 
 class StudioTextField extends StatefulWidget {
   const StudioTextField({
@@ -25,7 +26,12 @@ class StudioTextField extends StatefulWidget {
     this.enabled,
     this.readOnly = false,
     this.helperText,
+    this.titleCase,
   });
+
+  /// Force Title Case on (true) or off (false). Null = decide automatically
+  /// from the label, keyboard type and autofill hints.
+  final bool? titleCase;
 
   final String label;
   final String hint;
@@ -87,17 +93,33 @@ class _StudioTextFieldState extends State<StudioTextField> {
           suffix = widget.suffixIcon;
         }
 
+        // Title Case for everything people type, except credentials,
+        // identifiers, numbers and links (see TitleCasePolicy).
+        final titleCase = widget.titleCase ??
+            TitleCasePolicy.shouldTitleCase(
+              label: widget.label,
+              keyboardType: widget.keyboardType,
+              obscureText: widget.obscureText,
+              autofillHints: widget.autofillHints,
+            );
+
         final field = TextFormField(
           controller: widget.controller,
           obscureText: _obscured,
           maxLines: widget.obscureText ? 1 : widget.maxLines,
           keyboardType: keyboardType,
           textInputAction: textInputAction,
+          textCapitalization: titleCase
+              ? TextCapitalization.words
+              : TextCapitalization.none,
           textAlignVertical:
               isMultiline ? TextAlignVertical.top : TextAlignVertical.center,
           validator: widget.validator,
           autofillHints: widget.autofillHints,
-          inputFormatters: widget.inputFormatters,
+          inputFormatters: [
+            ...?widget.inputFormatters,
+            if (titleCase) const TitleCaseTextFormatter(),
+          ],
           onFieldSubmitted: widget.onFieldSubmitted,
           onChanged: widget.onChanged,
           enabled: widget.enabled,

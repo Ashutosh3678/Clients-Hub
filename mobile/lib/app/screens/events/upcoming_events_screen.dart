@@ -17,6 +17,7 @@ import 'create_event_sheet.dart';
 import 'event_details_screen.dart';
 import '../../routes/smooth_page_route.dart';
 import '../../widgets/animated_financial_text.dart';
+import '../../utils/title_case_formatter.dart';
 
 class UpcomingEventsScreen extends StatefulWidget {
   const UpcomingEventsScreen({super.key});
@@ -351,6 +352,8 @@ class _UpcomingEventsScreenState extends State<UpcomingEventsScreen>
                         children: [
                           Expanded(
                             child: TextField(
+                              inputFormatters: const [TitleCaseTextFormatter()],
+                              textCapitalization: TextCapitalization.words,
                               controller: _searchController,
                               onChanged: (_) => setState(() {}),
                               style: TextStyle(color: textMain, fontSize: 14),

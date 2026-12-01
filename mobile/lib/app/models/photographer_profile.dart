@@ -22,6 +22,8 @@ class PhotographerProfile {
     this.latitude,
     this.longitude,
     this.distanceKm,
+    this.ratingAverage = 0,
+    this.ratingCount = 0,
   });
 
   final String id;
@@ -44,16 +46,50 @@ class PhotographerProfile {
   final double? longitude;
   final double? distanceKm;
 
+  /// Average of other photographers' star ratings (0 when unrated).
+  final double ratingAverage;
+  final int ratingCount;
+
+  bool get hasRatings => ratingCount > 0;
+
+  /// Same profile with a refreshed rating (after someone rates them).
+  PhotographerProfile withRating({
+    required double average,
+    required int count,
+  }) => PhotographerProfile(
+    id: id,
+    username: username,
+    phone: phone,
+    studioName: studioName,
+    ownerName: ownerName,
+    email: email,
+    city: city,
+    state: state,
+    district: district,
+    address: address,
+    about: about,
+    instagram: instagram,
+    website: website,
+    categories: categories,
+    specialties: specialties,
+    logoUrl: logoUrl,
+    latitude: latitude,
+    longitude: longitude,
+    distanceKm: distanceKm,
+    ratingAverage: average,
+    ratingCount: count,
+  );
+
   String? get displayDistance {
     if (distanceKm == null) return null;
     return '${distanceKm!.toStringAsFixed(1)} km away';
   }
 
-  String get displayName =>
-      studioName.trim().isNotEmpty ? studioName : (ownerName.trim().isNotEmpty ? ownerName : username);
+  String get displayName => studioName.trim().isNotEmpty
+      ? studioName
+      : (ownerName.trim().isNotEmpty ? ownerName : username);
 
-  String get displayOwner =>
-      ownerName.trim().isNotEmpty ? ownerName : username;
+  String get displayOwner => ownerName.trim().isNotEmpty ? ownerName : username;
 
   String get displayLocation {
     final area = district.trim().isNotEmpty ? district : city;
@@ -83,44 +119,50 @@ class PhotographerProfile {
       about: json['about'] as String? ?? '',
       instagram: json['instagram'] as String? ?? '',
       website: json['website'] as String? ?? '',
-      categories: (json['categories'] as List<dynamic>?)
+      categories:
+          (json['categories'] as List<dynamic>?)
               ?.map((e) => e.toString().trim())
               .where((e) => e.isNotEmpty)
               .toList() ??
-          ((json['specialties'] is String && (json['specialties'] as String).trim().isNotEmpty)
+          ((json['specialties'] is String &&
+                  (json['specialties'] as String).trim().isNotEmpty)
               ? (json['specialties'] as String)
-                  .split(',')
-                  .map((e) => e.trim())
-                  .where((e) => e.isNotEmpty)
-                  .toList()
+                    .split(',')
+                    .map((e) => e.trim())
+                    .where((e) => e.isNotEmpty)
+                    .toList()
               : const []),
       specialties: json['specialties'] as String? ?? '',
       logoUrl: json['logoUrl'] as String? ?? '',
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
       distanceKm: (json['distanceKm'] as num?)?.toDouble(),
+      ratingAverage: (json['ratingAverage'] as num?)?.toDouble() ?? 0,
+      ratingCount: (json['ratingCount'] as num?)?.round() ?? 0,
     );
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'username': username,
-        'phone': phone,
-        'studioName': studioName,
-        'ownerName': ownerName,
-        'email': email,
-        'city': city,
-        'state': state,
-        'district': district,
-        'address': address,
-        'about': about,
-        'instagram': instagram,
-        'website': website,
-        'categories': categories,
-        'specialties': specialties,
-        'logoUrl': logoUrl,
-        'latitude': latitude,
-        'longitude': longitude,
-        'distanceKm': distanceKm,
-      };
+    'id': id,
+    'username': username,
+    'phone': phone,
+    'studioName': studioName,
+    'ownerName': ownerName,
+    'email': email,
+    'city': city,
+    'state': state,
+    'district': district,
+    'address': address,
+    'about': about,
+    'instagram': instagram,
+    'website': website,
+    'categories': categories,
+    'specialties': specialties,
+    'logoUrl': logoUrl,
+    'latitude': latitude,
+    'longitude': longitude,
+    'distanceKm': distanceKm,
+    'ratingAverage': ratingAverage,
+    'ratingCount': ratingCount,
+  };
 }

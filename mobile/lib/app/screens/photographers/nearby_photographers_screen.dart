@@ -25,7 +25,13 @@ import '../../widgets/shimmer_loading.dart';
 import '../../widgets/studio_app_bar.dart';
 import '../chat/chat_screen.dart';
 import '../chat/conversation_list_screen.dart';
-import '../requests/photographer_requests_screen.dart';
+import '../../models/photographer_review.dart';
+import '../../widgets/star_rating.dart';
+import '../reviews/photographer_reviews_section.dart';
+import '../../utils/title_case_formatter.dart';
+import '../../services/api_service.dart';
+import '../../widgets/near_you_section.dart';
+import '../profile/profile_screen.dart';
 
 class NearbyPhotographersScreen extends StatefulWidget {
   const NearbyPhotographersScreen({
@@ -53,6 +59,12 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
   bool _isBackgroundSyncing = false;
   List<PhotographerProfile> _photographers = [];
   List<PhotographerProfile> _allPhotographers = [];
+
+  // "Near you" strip (default Discover view only).
+  NearYouStatus _nearYouStatus = NearYouStatus.loading;
+  List<PhotographerProfile> _nearYou = [];
+  int _nearYouRadiusKm = 0;
+  String? _nearYouLoadedFor; // studio coordinates the strip was loaded for
   String? _errorMessage;
   String? _selectedState;
   String? _selectedDistrict;
@@ -68,6 +80,11 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
     final defaultLoc = widget.initialLocation ?? '';
     _searchController = TextEditingController(text: defaultLoc);
     _locationSearchController = TextEditingController();
+    if (widget.event == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadNearYou();
+      });
+    }
 
     // Use preloaded cache if already available in memory for instantaneous rendering
     if (PhotographerService.preloadedPhotographers.isNotEmpty) {
@@ -533,6 +550,71 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
     );
   }
 
+  /// "Near you" only on the plain Discover view (no event, search or filters).
+  bool get _showNearYou =>
+      widget.event == null &&
+      !_isBrowsingIndiaLocations &&
+      _selectedDistrict == null &&
+      _selectedCategories.isEmpty &&
+      _searchController.text.trim().isEmpty;
+
+  Future<void> _loadNearYou() async {
+    final auth = context.read<AuthProvider>();
+    final token = auth.token;
+    if (token == null || token.isEmpty) return;
+    _nearYouLoadedFor = '${auth.user?.latitude},${auth.user?.longitude}';
+    setState(() => _nearYouStatus = NearYouStatus.loading);
+    try {
+      final result = await _service.nearMe(token: token);
+      if (!mounted) return;
+      setState(() {
+        _nearYou = result.photographers;
+        _nearYouRadiusKm = result.radiusKm;
+        _nearYouStatus = NearYouStatus.ready;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _nearYouStatus =
+          e.statusCode == 409 ? NearYouStatus.needsLocation : NearYouStatus.error);
+    } catch (_) {
+      if (mounted) setState(() => _nearYouStatus = NearYouStatus.error);
+    }
+  }
+
+  Future<void> _refreshAll() async {
+    await Future.wait([
+      _fetchPhotographers(),
+      if (_showNearYou) _loadNearYou(),
+    ]);
+  }
+
+  Widget _buildNearYouSection() {
+    return NearYouSection(
+      status: _nearYouStatus,
+      photographers: _nearYou,
+      radiusKm: _nearYouRadiusKm,
+      onOpen: (p) => _showPhotographerDetailsSheet(
+        p,
+        GeoDistanceUtils.computeEventDistance(
+          photographerCity: p.city,
+          photographerAddress: p.address,
+          photographerLat: p.latitude,
+          photographerLng: p.longitude,
+          precomputedDistanceKm: p.distanceKm,
+        ),
+      ),
+      onCall: (p) => LauncherUtils.makePhoneCall(context, p.phone),
+      onChat: (p) => _openDirectChatWithPhotographer(context, p),
+      onAddLocation: () async {
+        await Navigator.of(context).push(
+          SmoothPageRoute(builder: (_) => const ProfileScreen(initialEditing: true)),
+        );
+        if (mounted) _loadNearYou();
+      },
+      onRetry: _loadNearYou,
+    );
+  }
+
   void _showPhotographerDetailsSheet(
     PhotographerProfile photographer,
     DistanceResult distanceInfo,
@@ -559,7 +641,11 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
             ],
           ),
           padding: const EdgeInsets.fromLTRB(22, 14, 22, 34),
-          child: Column(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(ctx).height * 0.9,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -689,6 +775,14 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                 ),
               ],
 
+              const SizedBox(height: 18),
+              PhotographerReviewsSection(
+                photographerId: photographer.id,
+                photographerName: photographer.displayName,
+                onSummaryChanged: (summary) =>
+                    _applyRating(photographer.id, summary),
+              ),
+
               const SizedBox(height: 24),
 
               // Actions
@@ -719,15 +813,43 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                 ],
               ),
             ],
+            ),
           ),
         );
       },
     );
   }
 
+  /// Updates a photographer's rating badge after the viewer rates them.
+  void _applyRating(String photographerId, ReviewSummary summary) {
+    if (!mounted) return;
+    PhotographerProfile update(PhotographerProfile p) => p.id == photographerId
+        ? p.withRating(average: summary.average, count: summary.count)
+        : p;
+    setState(() {
+      _photographers = _photographers.map(update).toList();
+      _allPhotographers = _allPhotographers.map(update).toList();
+      _nearYou = _nearYou.map(update).toList();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final event = widget.event;
+
+    // Reload "Near you" when the studio location changes (e.g. a legacy user
+    // just picked it in Profile while this tab stayed alive).
+    final studioCoords = context.select<AuthProvider, String>(
+      (a) => '${a.user?.latitude},${a.user?.longitude}',
+    );
+    if (event == null &&
+        _nearYouLoadedFor != null &&
+        studioCoords != _nearYouLoadedFor) {
+      _nearYouLoadedFor = studioCoords;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _loadNearYou();
+      });
+    }
     final unreadChats = context.watch<ChatProvider?>()?.totalUnreadCount ?? 0;
 
     // View modes:
@@ -786,17 +908,6 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                   : null,
               actions: [
                 if (event == null) ...[
-                  IconButton(
-                    tooltip: 'Post Requirement / Requests',
-                    icon: const Icon(Icons.campaign_rounded),
-                    onPressed: () {
-                      Navigator.of(context).push(
-                        SmoothPageRoute(
-                          builder: (_) => const PhotographerRequestsScreen(),
-                        ),
-                      );
-                    },
-                  ),
                   Stack(
                     clipBehavior: Clip.none,
                     children: [
@@ -921,6 +1032,8 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
               ],
             ),
             child: TextField(
+              inputFormatters: const [TitleCaseTextFormatter()],
+              textCapitalization: TextCapitalization.words,
               controller: _locationSearchController,
               onChanged: (_) => setState(() {}),
               style: GoogleFonts.plusJakartaSans(
@@ -1145,6 +1258,8 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
               ],
             ),
             child: TextField(
+              inputFormatters: const [TitleCaseTextFormatter()],
+              textCapitalization: TextCapitalization.words,
               controller: _locationSearchController,
               onChanged: (_) => setState(() {}),
               style: GoogleFonts.plusJakartaSans(
@@ -1409,6 +1524,8 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: TextField(
+                              inputFormatters: const [TitleCaseTextFormatter()],
+                              textCapitalization: TextCapitalization.words,
                               controller: _searchController,
                               onChanged: _onSearchChanged,
                               style: GoogleFonts.plusJakartaSans(
@@ -1644,13 +1761,19 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                   : _photographers.isEmpty
                       ? _buildEmptyState()
                       : RefreshIndicator(
-                          onRefresh: _fetchPhotographers,
+                          onRefresh: _refreshAll,
                           color: AppColors.sky,
                           child: ListView.separated(
                             padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
-                            itemCount: _photographers.length,
+                            itemCount: _photographers.length + (_showNearYou ? 1 : 0),
                             separatorBuilder: (_, _) => const SizedBox(height: 12),
-                            itemBuilder: (ctx, index) => _buildPhotographerCard(_photographers[index]),
+                            itemBuilder: (ctx, index) {
+                              if (_showNearYou) {
+                                if (index == 0) return _buildNearYouSection();
+                                return _buildPhotographerCard(_photographers[index - 1]);
+                              }
+                              return _buildPhotographerCard(_photographers[index]);
+                            },
                           ),
                         ),
         ),
@@ -2258,6 +2381,11 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                               ),
+                            ),
+                            const SizedBox(width: 6),
+                            RatingBadge(
+                              average: photographer.ratingAverage,
+                              count: photographer.ratingCount,
                             ),
                           ],
                         ),

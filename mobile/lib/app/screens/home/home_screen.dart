@@ -32,6 +32,10 @@ import '../events/upcoming_events_screen.dart';
 import '../profile/profile_screen.dart';
 import '../shell/app_shell.dart';
 import '../../routes/smooth_page_route.dart';
+import '../requests/photographer_requests_screen.dart';
+import '../events/add_past_event_sheet.dart';
+import '../search/global_search_screen.dart';
+import '../../services/global_search_service.dart';
 import '../../utils/app_snackbar.dart';
 import '../../utils/launcher_utils.dart';
 import '../../widgets/shimmer_loading.dart';
@@ -581,6 +585,13 @@ class _HomeScreenState extends State<HomeScreen>
                       130 + MediaQuery.paddingOf(context).bottom,
                     ),
                     children: [
+                      // Global search (events, clients, receipts, shortcuts…)
+                      _AnimatedSection(
+                        animation: _sAnim0,
+                        child: _buildSearchEntry(context),
+                      ),
+                      const SizedBox(height: 12),
+
                       // Studio Quick Actions
                       _AnimatedSection(
                         animation: _sAnim0,
@@ -1052,6 +1063,91 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
+  // ================= 1b. Global Search Entry =================
+  Widget _buildSearchEntry(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Search the app',
+      child: Material(
+        color: context.cardBg,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          key: const ValueKey('home_global_search'),
+          borderRadius: BorderRadius.circular(18),
+          onTap: () => GlobalSearchScreen.open(
+            context,
+            onOpenFeature: _openSearchFeature,
+          ),
+          child: Container(
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: context.cardBorder),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.search_rounded, color: context.textMuted, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    context.tr('Search events, clients, receipts…'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: context.textMuted, fontSize: 14),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Opens an app shortcut chosen in global search. Runs with Home's
+  /// context so tab switching and the Home event pickers keep working.
+  void _openSearchFeature(AppFeature feature) {
+    if (!mounted) return;
+    final ctx = context;
+    final shell = AppShellScope.of(ctx);
+    void push(Widget screen) =>
+        Navigator.of(ctx).push(SmoothPageRoute(builder: (_) => screen));
+
+    switch (feature) {
+      case AppFeature.newShoot:
+        CreateEventSheet.show(ctx);
+      case AppFeature.addPastEvent:
+        AddPastEventSheet.show(ctx);
+      case AppFeature.upcomingEvents:
+        push(const UpcomingEventsScreen());
+      case AppFeature.pastEvents:
+        push(const PastEventsScreen());
+      case AppFeature.calendar:
+        shell?.switchTab(1);
+      case AppFeature.receipts:
+        shell?.switchTab(2);
+      case AppFeature.clients:
+        shell?.switchTab(3);
+      case AppFeature.discover:
+        shell?.switchTab(4);
+      case AppFeature.requests:
+        push(const PhotographerRequestsScreen());
+      case AppFeature.messages:
+        push(const ConversationListScreen());
+      case AppFeature.notifications:
+        NotificationsSheet.show(ctx);
+      case AppFeature.profile:
+        push(const ProfileScreen());
+      case AppFeature.addPayment:
+        _pickEventAndOpenDetails(ctx, action: _HomeEventAction.payments);
+      case AppFeature.addExpense:
+        _pickEventAndOpenDetails(ctx, action: _HomeEventAction.expenses);
+      case AppFeature.monthlySummary:
+        MonthlyFinancialSummarySheet.show(ctx);
+    }
+  }
+
   // ================= 2. Studio Quick Action Grid =================
   Widget _buildQuickActionGrid(BuildContext context) {
     final isDark = context.isDark;
@@ -1126,6 +1222,19 @@ class _HomeScreenState extends State<HomeScreen>
                 onTap: () => _pickEventAndOpenDetails(
                   context,
                   action: _HomeEventAction.expenses,
+                ),
+              ),
+              // Post a requirement or browse photographer requests
+              // (moved here from the Discover app bar).
+              _QuickActionItem(
+                icon: Icons.campaign_rounded,
+                label: 'Requests',
+                color: const Color(0xFFFDBA74), // Pastel Peach
+                isDark: isDark,
+                onTap: () => Navigator.of(context).push(
+                  SmoothPageRoute(
+                    builder: (_) => const PhotographerRequestsScreen(),
+                  ),
                 ),
               ),
             ],

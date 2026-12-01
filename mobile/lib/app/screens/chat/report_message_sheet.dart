@@ -7,6 +7,7 @@ import '../../models/reported_message_payload.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/title_case_formatter.dart';
 
 /// Phase 4M — User-Consented Message Report Sheet.
 ///
@@ -285,6 +286,8 @@ class _ReportMessageSheetState extends State<ReportMessageSheet> {
 
             // Additional Details Input
             TextField(
+              inputFormatters: const [TitleCaseTextFormatter()],
+              textCapitalization: TextCapitalization.words,
               controller: _commentController,
               maxLines: 2,
               style: GoogleFonts.outfit(fontSize: 13, color: isDark ? Colors.white : Colors.black87),

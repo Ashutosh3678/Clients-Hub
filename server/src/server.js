@@ -10,7 +10,7 @@ const swaggerUi = require('swagger-ui-express');
 const cors = require('cors');
 const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
-const { validateRuntimeConfig, parseCorsOrigins } = require('./config/runtime');
+const { validateRuntimeConfig, createOriginChecker } = require('./config/runtime');
 const { checkCloudinaryReadiness } = require('./config/cloudinary');
 const logger = require('./config/logger');
 const { requestLogger } = require('./middleware/requestLogger');
@@ -28,6 +28,7 @@ const photographerRoutes = require('./routes/photographers');
 const legalRoutes = require('./routes/legal');
 const chatInfraRoutes = require('./routes/chatInfrastructure');
 const photographerRequestRoutes = require('./routes/photographerRequests');
+const mapsRoutes = require('./routes/maps');
 
 const app = express();
 const server = http.createServer(app);
@@ -35,12 +36,12 @@ app.set('trust proxy', 1);
 const openApiPath = path.join(__dirname, '..', '..', 'openapi.yaml');
 validateRuntimeConfig();
 const port = Number(process.env.PORT) || 5000;
-const allowedOrigins = parseCorsOrigins();
+const isOriginAllowed = createOriginChecker();
 
 initSocket(server, {
   cors: {
     origin(origin, callback) {
-      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+      if (isOriginAllowed(origin)) return callback(null, true);
       return callback(new Error('Origin is not allowed.'));
     },
     methods: ['GET', 'POST'],
@@ -62,7 +63,7 @@ app.use(helmet());
 app.use(requestLogger);
 app.use(cors({
   origin(origin, callback) {
-    if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+    if (isOriginAllowed(origin)) return callback(null, true);
     return callback(new Error('Origin is not allowed.'));
   },
 }));
@@ -143,6 +144,7 @@ app.use('/api/events', eventRoutes);
 app.use('/api/monthly-summaries', monthlySummaryRoutes);
 app.use('/api/photographers', photographerRoutes);
 app.use('/api/photographer-requests', photographerRequestRoutes);
+app.use('/api/maps', mapsRoutes);
 app.use('/api', eventChildRoutes);
 
 app.use((error, req, res, _next) => {

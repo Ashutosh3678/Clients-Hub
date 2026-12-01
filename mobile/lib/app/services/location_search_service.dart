@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
+import 'maps_api_service.dart';
+
 class PlaceLocation {
   const PlaceLocation({
     required this.name,
@@ -12,6 +14,7 @@ class PlaceLocation {
     this.state,
     this.district,
     this.country,
+    this.placeId,
   });
 
   final String name;
@@ -22,6 +25,38 @@ class PlaceLocation {
   final String? state;
   final String? district;
   final String? country;
+
+  /// Google Place ID when the place came from Google Maps. Lets directions
+  /// open the exact venue rather than just a coordinate.
+  final String? placeId;
+
+  /// Place returned by the app's /api/maps endpoints.
+  factory PlaceLocation.fromApi(Map<String, dynamic> json) {
+    String? str(String key) {
+      final v = json[key]?.toString().trim() ?? '';
+      return v.isEmpty ? null : v;
+    }
+
+    final formatted = str('formattedAddress') ?? '';
+    final name = str('name') ?? formatted.split(',').first.trim();
+    // Show "Venue, full address" unless the address already starts with it.
+    final display = formatted.isEmpty
+        ? name
+        : (formatted.toLowerCase().startsWith(name.toLowerCase())
+            ? formatted
+            : '$name, $formatted');
+    return PlaceLocation(
+      name: name,
+      displayName: display,
+      latitude: (json['latitude'] as num).toDouble(),
+      longitude: (json['longitude'] as num).toDouble(),
+      city: str('city'),
+      state: str('state'),
+      district: str('district'),
+      country: str('country'),
+      placeId: str('placeId'),
+    );
+  }
 
   factory PlaceLocation.fromPhoton(Map<String, dynamic> feature) {
     final properties = feature['properties'] as Map<String, dynamic>? ?? {};
@@ -95,10 +130,12 @@ class PlaceLocation {
 }
 
 class LocationSearchService {
-  LocationSearchService({http.Client? client})
-      : _client = client ?? http.Client();
+  LocationSearchService({http.Client? client, MapsApiService? maps})
+      : _client = client ?? http.Client(),
+        _maps = maps ?? MapsApiService.instance;
 
   final http.Client _client;
+  final MapsApiService _maps;
 
   /// Searches for venues / addresses by text query using OpenStreetMap geocoding.
   /// Optionally biases results around [latitude] and [longitude] if provided.
@@ -168,6 +205,17 @@ class LocationSearchService {
   }) async {
     final clean = query.trim();
     if (clean.isEmpty) return null;
+
+    // Google Maps via our server (exact venues, Places text search). The
+    // server already retries noisy addresses, so trust its answer.
+    if (_maps.isAvailable) {
+      final google = await _maps.geocode(
+        clean,
+        latitude: latitude,
+        longitude: longitude,
+      );
+      if (google != null) return google;
+    }
 
     final results = await searchPlaces(
       clean,

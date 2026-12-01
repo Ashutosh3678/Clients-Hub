@@ -15,6 +15,7 @@ import '../models/photographer_request.dart';
 import '../models/public_key_bundle.dart';
 import '../models/quoted_message_reference.dart';
 import '../services/api_config.dart';
+import '../services/api_service.dart';
 import '../services/encrypted_chat_transport_service.dart';
 import '../services/encrypted_media_service.dart';
 import '../services/encrypted_location_service.dart';
@@ -211,56 +212,57 @@ class ChatProvider extends ChangeNotifier {
     for (final p in photographers) {
       if (p.id == myId || p.id.isEmpty) continue;
 
-      final ids = [myId, p.id]..sort();
-      final conversationId = 'conv_${ids[0]}_${ids[1]}';
       final displayName = p.studioName.isNotEmpty ? p.studioName : p.username;
-
       setUserDisplayName(p.id, displayName);
 
-      final now = DateTime.now().toUtc();
-      final conv = LocalConversation(
-        conversationId: conversationId,
-        currentUserId: myId,
-        currentDeviceId: myDeviceId,
-        remoteUserId: p.id,
-        remoteDeviceId: '${p.id}_dev',
-        remoteUsername: displayName,
-        lastMessagePreview: previewSnippet,
-        lastMessageAt: now,
-        createdAt: now,
-        updatedAt: now,
-      );
-
-      await _store.saveConversation(conv);
-
+      // The relay only accepts real server conversations; a locally invented
+      // "conv_<a>_<b>" id (used before) was rejected, so nothing was delivered.
+      final LocalConversation conv;
+      try {
+        conv = await getOrCreateDirectConversation(
+          recipientUserId: p.id,
+          fallbackDisplayName: displayName,
+        );
+      } catch (e) {
+        debugPrint('[ChatProvider] Broadcast: no conversation with ${p.id}: $e');
+        continue;
+      }
+      final conversationId = conv.conversationId;
       final clientMessageId =
-          'req_${DateTime.now().millisecondsSinceEpoch}_${p.id.hashCode.toRadixString(16)}';
-
-      // 1. ALWAYS persist the message into local storage so both conversations and chat view show it immediately!
-      await _store.saveDirectMessage(
-        currentUserId: myId,
-        currentDeviceId: myDeviceId,
-        recipientUserId: p.id,
-        recipientDeviceId: '${p.id}_dev',
-        conversationId: conversationId,
-        clientMessageId: clientMessageId,
-        plaintext: messageText,
-        transportState: MessageTransportState.sent,
-        timestamp: now,
-      );
-
+          'req_${DateTime.now().millisecondsSinceEpoch}_${p.id.hashCode.toUnsigned(32).toRadixString(16)}';
       _lastMessagePreviews[conversationId] = previewSnippet;
 
-      // 2. Try socket / E2EE transmission in background
       try {
         await sendMessage(
           conversationId: conversationId,
           plaintext: messageText,
           recipientUserId: p.id,
-          recipientDeviceId: '${p.id}_dev',
+          recipientDeviceId: conv.remoteDeviceId,
           clientMessageId: clientMessageId,
         );
-      } catch (_) {}
+      } catch (e) {
+        debugPrint('[ChatProvider] Broadcast to ${p.id} failed: $e');
+        // Keep an honest record — shown as not sent, never as delivered.
+        // (If the send already stored the message, it carries its own state.)
+        final existing = await _store.getMessageByClientMessageId(
+          userId: myId,
+          clientMessageId: clientMessageId,
+          loadBody: false,
+        );
+        if (existing == null) {
+          await _store.saveDirectMessage(
+            currentUserId: myId,
+            currentDeviceId: myDeviceId,
+            recipientUserId: p.id,
+            recipientDeviceId: conv.remoteDeviceId,
+            conversationId: conversationId,
+            clientMessageId: clientMessageId,
+            plaintext: messageText,
+            transportState: MessageTransportState.failed,
+            timestamp: DateTime.now().toUtc(),
+          );
+        }
+      }
 
       await _reloadMessages(conversationId);
     }
@@ -389,6 +391,7 @@ class ChatProvider extends ChangeNotifier {
     _unreadCounts.clear();
     _verificationInfoCache.clear();
     _conversationsError = null;
+    _secureChatError = null;
 
     _cancelIncomingSubscription();
 
@@ -407,6 +410,11 @@ class ChatProvider extends ChangeNotifier {
   }
 
   bool _bootstrappingChat = false;
+
+  /// Why secure chat can't work on this device (engine failed to load, keys
+  /// not published…). Null when everything is set up. Shown in the chat UI.
+  String? _secureChatError;
+  String? get secureChatError => _secureChatError;
 
   // Real-time layer owned by this provider.
   SocketIoChatClient? _socketClient;
@@ -463,8 +471,13 @@ class ChatProvider extends ChangeNotifier {
           userId: userId,
           deviceId: deviceId,
         );
+        _secureChatError = null;
       } catch (e) {
         debugPrint('[ChatProvider] Crypto initialization notice: $e');
+        _secureChatError =
+            "Secure chat can't start on this phone: the encryption engine "
+            "failed to load. Install the latest app build.";
+        notifyListeners();
       }
 
       // 3. Register device with backend
@@ -493,6 +506,10 @@ class ChatProvider extends ChangeNotifier {
         );
       } catch (e) {
         debugPrint('[ChatProvider] Prekey check notice: $e');
+        _secureChatError ??=
+            "Couldn't set up secure chat keys for this phone. "
+            'Check your connection and reopen the app.';
+        notifyListeners();
       }
 
       // 5. Connect Socket.IO client and configure transport
@@ -1584,6 +1601,15 @@ class ChatProvider extends ChangeNotifier {
         );
       } catch (e) {
         debugPrint('[ChatProvider] Ensure session claim error: $e');
+        // Definite answers mean no session can be made, so stop here and say
+        // why. Other errors (e.g. a network blip) fall through; the send then
+        // fails with its own error, which the chat screen also shows.
+        final definite = e is CryptoAccountNotReadyException ||
+            e is CryptoEngineException ||
+            (e is ApiException && (e.statusCode == 404 || e.statusCode == 409));
+        if (definite) {
+          throw SecureChatUnavailableException(_describeClaimError(e));
+        }
       }
     } else {
       _userPrimaryDevice[recipientUserId] = targetDeviceId;
@@ -1600,6 +1626,35 @@ class ChatProvider extends ChangeNotifier {
     }
 
     return targetDeviceId;
+  }
+
+  /// Plain-language reason a recipient's keys could not be fetched.
+  String _describeClaimError(Object e) =>
+      describeKeyClaimError(e, setupError: _secureChatError);
+
+  /// Maps a key-claim failure to a message for the user. [setupError] is
+  /// this phone's own secure-chat problem, when known.
+  @visibleForTesting
+  static String describeKeyClaimError(Object e, {String? setupError}) {
+    if (e is CryptoAccountNotReadyException || e is CryptoEngineException) {
+      return setupError ??
+          "Secure chat isn't set up on this phone yet. Reopen the app and try again.";
+    }
+    if (e is ApiException) {
+      if (e.statusCode == 404) {
+        return "This photographer hasn't set up secure chat yet. Ask them to "
+            'open the latest version of the app, then try again.';
+      }
+      if (e.statusCode == 409) {
+        return "This photographer's secure-chat keys need refreshing. Ask them "
+            'to open the app, then try again.';
+      }
+      if (e.statusCode == 0) {
+        return "Couldn't reach the server. Check your connection and try again.";
+      }
+      return e.message;
+    }
+    return "Couldn't start a secure chat session. Please try again.";
   }
 
   // ── Send Message ────────────────────────────────────────────────────────────
@@ -1633,8 +1688,14 @@ class ChatProvider extends ChangeNotifier {
     final userId = _userId;
     final deviceId = _deviceId;
     final transport = _transport;
-    if (userId == null || deviceId == null) return;
-    if (transport == null) return;
+    if (userId == null || deviceId == null) {
+      throw const SecureChatUnavailableException('You are signed out. Sign in again to chat.');
+    }
+    if (transport == null) {
+      throw SecureChatUnavailableException(
+        _secureChatError ?? 'Chat is still connecting. Try again in a moment.',
+      );
+    }
 
     try {
       // Phase 4J: build complete device fan-out list
@@ -1985,4 +2046,15 @@ class ChatProvider extends ChangeNotifier {
 
   @visibleForTesting
   String? get deviceId => _deviceId;
+}
+
+/// A message could not be sent because secure chat isn't usable right now.
+/// [message] is written for the user.
+class SecureChatUnavailableException implements Exception {
+  const SecureChatUnavailableException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
 }

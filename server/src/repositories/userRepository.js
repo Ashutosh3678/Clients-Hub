@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const memoryUsers = require('../store/memoryUsers');
 const dataSecurity = require('../services/dataSecurity');
@@ -144,6 +145,9 @@ async function deleteUserAccount(userId) {
   try {
     require('../services/socketService').evictUser(String(userId), 'Account deleted');
   } catch (_) {}
+  // Ratings: reviews by and about this user; re-rate everyone they reviewed.
+  await require('../services/reviewService').deleteAllForUser(userId);
+
   const directConversations = await Conversation.find({ type: 'direct', participants: userId }).select('_id');
   const directIds = directConversations.map((c) => c._id);
   await Promise.all([
@@ -464,7 +468,65 @@ async function findNearbyPhotographersForRequest({
   return matched;
 }
 
+/**
+ * Photographers nearest to a point, closest first.
+ *
+ * Searches outward in rings (25 → 50 → 100 → 250 km) with a latitude/longitude
+ * bounding-box query (index-backed), then measures exact distances, so the
+ * nearest photographers are found no matter how many exist in total.
+ * Returns { users: [{ doc, distanceKm }], radiusKm } where radiusKm is the
+ * ring that produced the results.
+ */
+const NEAR_ME_RADII_KM = [25, 50, 100, 250];
+
+async function findPhotographersNear({ userId, latitude, longitude, limit = 20 }) {
+  const lat = Number(latitude);
+  const lng = Number(longitude);
+  const max = Math.min(Math.max(Number(limit) || 20, 1), 50);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+    return { users: [], radiusKm: 0 };
+  }
+
+  const withDistance = (docs) => docs
+    .map((doc) => ({ doc, distanceKm: calculateDistanceKm(lat, lng, doc.latitude, doc.longitude) }))
+    .filter((r) => r.distanceKm !== null)
+    .sort((a, b) => a.distanceKm - b.distanceKm);
+
+  if (memoryUsers.enabled) {
+    const all = memoryUsers.searchPhotographers({ userId, limit: 1000 }) || [];
+    for (const radiusKm of NEAR_ME_RADII_KM) {
+      const hits = withDistance(all).filter((r) => r.distanceKm <= radiusKm);
+      if (hits.length >= max || radiusKm === NEAR_ME_RADII_KM[NEAR_ME_RADII_KM.length - 1]) {
+        return { users: hits.slice(0, max), radiusKm };
+      }
+    }
+  }
+
+  let hits = [];
+  let usedRadius = NEAR_ME_RADII_KM[0];
+  for (const radiusKm of NEAR_ME_RADII_KM) {
+    usedRadius = radiusKm;
+    const dLat = radiusKm / 111.32;
+    const cosLat = Math.max(Math.cos((lat * Math.PI) / 180), 0.01);
+    const dLng = radiusKm / (111.32 * cosLat);
+    const filter = {
+      isReviewAccount: { $ne: true },
+      latitude: { $gte: lat - dLat, $lte: lat + dLat },
+      longitude: { $gte: lng - dLng, $lte: lng + dLng },
+    };
+    if (userId && mongoose.Types.ObjectId.isValid(String(userId))) {
+      filter._id = { $ne: new mongoose.Types.ObjectId(String(userId)) };
+    }
+    // The box is larger than the circle; trim to the true radius.
+    const docs = await User.find(filter).limit(500);
+    hits = withDistance(docs).filter((r) => r.distanceKm <= radiusKm);
+    if (hits.length >= max) break;
+  }
+  return { users: hits.slice(0, max), radiusKm: usedRadius };
+}
+
 module.exports = {
+  findPhotographersNear,
   findByPhone,
   findByUsername,
   findByGoogleId,

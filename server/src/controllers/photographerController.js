@@ -30,6 +30,55 @@ function calculateDistanceKm(lat1, lon1, lat2, lon2) {
   return Math.round(R * c * 100) / 100;
 }
 
+/**
+ * Public Discover shape of a profile. Strips fields that are private to the
+ * account holder; contact and profile data needed for collaboration stay.
+ */
+function toDiscoverJSON(json, distanceKm = null) {
+  const {
+    googleId: _g, appleId: _a, paymentQrUrl: _p, locationVerified: _v, ...publicFields
+  } = json;
+  return {
+    ...publicFields,
+    latitude: json.latitude !== undefined ? json.latitude : null,
+    longitude: json.longitude !== undefined ? json.longitude : null,
+    distanceKm,
+  };
+}
+
+/**
+ * GET /api/photographers/near-me?limit=20
+ * Photographers closest to the caller's own studio location, nearest first.
+ * 409 LOCATION_REQUIRED when the caller has no studio location yet.
+ */
+async function photographersNearMe(req, res) {
+  try {
+    const me = await userRepository.findById(req.userId);
+    if (!me) return res.status(404).json({ success: false, message: 'Profile not found.' });
+    const lat = me.latitude;
+    const lng = me.longitude;
+    if (typeof lat !== 'number' || typeof lng !== 'number' || (lat === 0 && lng === 0)) {
+      return res.status(409).json({
+        success: false,
+        code: 'LOCATION_REQUIRED',
+        message: 'Add your studio location in your profile to see photographers near you.',
+      });
+    }
+    const { users, radiusKm } = await userRepository.findPhotographersNear({
+      userId: req.userId,
+      latitude: lat,
+      longitude: lng,
+      limit: req.query.limit,
+    });
+    const photographers = users.map(({ doc, distanceKm }) =>
+      toDiscoverJSON(doc.toPublicJSON ? doc.toPublicJSON() : { ...doc }, distanceKm));
+    return res.json({ success: true, photographers, radiusKm, total: photographers.length });
+  } catch (error) {
+    logger.error('photographersNearMe error', logger.fromRequest(req, error));
+    return res.status(500).json({ success: false, message: 'Unable to find nearby photographers right now.' });
+  }
+}
+
 async function searchNearbyPhotographers(req, res) {
   try {
     const location = String(req.query.location || req.query.city || '').trim();
@@ -92,17 +141,7 @@ async function searchNearbyPhotographers(req, res) {
         distanceKm = calculateDistanceKm(originLat, originLng, pLat, pLng);
       }
 
-      // Strip fields that are private to the account holder and have no
-      // legitimate use in the public Discover payload.  Contact and profile
-      // data needed for collaboration are still present via phone/email/etc.
-      const { googleId: _g, appleId: _a, paymentQrUrl: _p, ...publicFields } = json;
-
-      return {
-        ...publicFields,
-        latitude: pLat !== undefined ? pLat : null,
-        longitude: pLng !== undefined ? pLng : null,
-        distanceKm,
-      };
+      return toDiscoverJSON(json, distanceKm);
     });
 
     // Sort: photographers with a computed distance first (nearest first),
@@ -206,5 +245,7 @@ async function reportPhotographer(req, res) {
 module.exports = {
   calculateDistanceKm,
   searchNearbyPhotographers,
+  photographersNearMe,
   reportPhotographer,
+  toDiscoverJSON,
 };

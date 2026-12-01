@@ -12,6 +12,7 @@ import '../../widgets/shimmer_loading.dart';
 import '../../widgets/studio_app_bar.dart';
 import '../../widgets/uiverse_search_bar.dart';
 import 'chat_screen.dart';
+import '../../utils/title_case_formatter.dart';
 
 /// Phase 4G — ConversationListScreen
 ///
@@ -312,6 +313,8 @@ class _ConversationListScreenState extends State<ConversationListScreen>
                 ),
                 const SizedBox(height: 18),
                 TextField(
+                  inputFormatters: const [TitleCaseTextFormatter()],
+                  textCapitalization: TextCapitalization.words,
                   controller: nameCtrl,
                   style: GoogleFonts.outfit(color: ctx.textMain),
                   decoration: InputDecoration(

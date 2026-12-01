@@ -6,6 +6,7 @@ import '../models/user.dart';
 import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/google_auth_service.dart';
+import '../services/maps_api_service.dart';
 import '../services/apple_auth_service.dart';
 import '../services/secure_vault_service.dart';
 import '../utils/validators.dart';
@@ -29,7 +30,15 @@ class AuthProvider extends ChangeNotifier {
   final SecureVaultService _vault;
 
   User? _user;
-  String? _token;
+  String? _tokenValue;
+  String? get _token => _tokenValue;
+
+  /// Every session change also updates the Maps client, which calls the
+  /// authenticated /api/maps endpoints from widgets that have no provider.
+  set _token(String? value) {
+    _tokenValue = value;
+    MapsApiService.authToken = value;
+  }
   String? _errorMessage;
   bool _isLoading = false;
   bool _isBootstrapping = true;
@@ -46,9 +55,17 @@ class AuthProvider extends ChangeNotifier {
   bool get hasSeenFeatureTour => _hasSeenFeatureTour;
   bool get hasVerifiedGoogleMaps => _hasVerifiedGoogleMaps;
   bool get hasCompletedOnboarding => _hasCompletedOnboarding;
-  bool get needsLocationUpdate =>
-      isLoggedIn &&
-      (!_hasVerifiedGoogleMaps || !_user!.hasVerifiedLocation);
+  /// Studio location confirmed via Google Maps: the server's flag (works on
+  /// any device), or this device's record of a Google Maps pick made before
+  /// the server tracked it.
+  bool get isLocationVerified {
+    final u = _user;
+    if (u == null || !u.hasVerifiedLocation) return false;
+    return u.locationVerified || _hasVerifiedGoogleMaps;
+  }
+
+  /// Legacy users (no Google Maps location) must update it in Profile.
+  bool get needsLocationUpdate => isLoggedIn && !isLocationVerified;
 
   Future<void> completeOnboarding() async {
     _hasCompletedOnboarding = true;
@@ -834,9 +851,11 @@ class AuthProvider extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     _hasSeenFeatureTour =
         prefs.getBool('has_seen_features_tour_${result.user.id}') ?? false;
+    // Any coordinates used to count as verified here, which let legacy
+    // (typed/guessed) locations slip through on a fresh login.
     _hasVerifiedGoogleMaps =
         prefs.getBool('has_verified_google_maps_${result.user.id}') ??
-        result.user.hasVerifiedLocation;
+        result.user.locationVerified;
     _hasCompletedOnboarding =
         prefs.getBool('has_completed_onboarding_${result.user.id}') ??
         result.user.hasBasicProfileFilled;

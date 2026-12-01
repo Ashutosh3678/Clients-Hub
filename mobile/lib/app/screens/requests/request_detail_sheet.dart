@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
-import '../../models/local_conversation.dart';
 import '../../models/photographer_request.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
@@ -10,8 +9,10 @@ import '../../routes/smooth_page_route.dart';
 import '../../services/photographer_request_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/app_snackbar.dart';
+import '../../widgets/venue_directions.dart';
 import '../chat/chat_screen.dart';
 import 'create_request_sheet.dart';
+import '../../utils/title_case_formatter.dart';
 
 class RequestDetailSheet extends StatefulWidget {
   const RequestDetailSheet({
@@ -512,6 +513,20 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
                                   ),
                                 ],
                               ),
+                              Padding(
+                                padding: const EdgeInsets.only(left: 24, top: 6),
+                                child: VenueDirections(
+                                  latitude: _request.location.latitude,
+                                  longitude: _request.location.longitude,
+                                  placeId: _request.location.placeId,
+                                  address: _request.location.displayName.isNotEmpty
+                                      ? _request.location.displayName
+                                      : _request.location.name,
+                                  originLatitude: context.read<AuthProvider>().user?.latitude,
+                                  originLongitude: context.read<AuthProvider>().user?.longitude,
+                                  originLabel: 'your studio',
+                                ),
+                              ),
                               const SizedBox(height: 8),
                               Row(
                                 children: [
@@ -913,6 +928,8 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
                               child: Column(
                                 children: [
                                   TextFormField(
+                                    inputFormatters: const [TitleCaseTextFormatter()],
+                                    textCapitalization: TextCapitalization.words,
                                     controller: _availabilityController,
                                     decoration: InputDecoration(
                                       labelText: 'Your Availability *',
@@ -929,6 +946,8 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
                                   ),
                                   const SizedBox(height: 12),
                                   TextFormField(
+                                    inputFormatters: const [TitleCaseTextFormatter()],
+                                    textCapitalization: TextCapitalization.words,
                                     controller: _equipmentController,
                                     decoration: InputDecoration(
                                       labelText: 'Equipment / Crew Offered',
@@ -942,6 +961,8 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
                                   ),
                                   const SizedBox(height: 12),
                                   TextFormField(
+                                    inputFormatters: const [TitleCaseTextFormatter()],
+                                    textCapitalization: TextCapitalization.words,
                                     controller: _priceQuoteController,
                                     decoration: InputDecoration(
                                       labelText: 'Price Quote (Optional)',
@@ -956,6 +977,8 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
                                   ),
                                   const SizedBox(height: 12),
                                   TextFormField(
+                                    inputFormatters: const [TitleCaseTextFormatter()],
+                                    textCapitalization: TextCapitalization.words,
                                     controller: _notesController,
                                     maxLines: 2,
                                     decoration: InputDecoration(
@@ -1028,11 +1051,11 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
     );
   }
 
-  void _openChat(
+  Future<void> _openChat(
     BuildContext context, {
     required String recipientId,
     String? recipientUsername,
-  }) {
+  }) async {
     final chat = context.read<ChatProvider?>();
     if (chat == null) {
       AppSnackBar.error(context, 'Chat service is unavailable');
@@ -1052,23 +1075,14 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
       chat.setUserDisplayName(recipientId, recipientUsername);
     }
 
-    final ids = [myId, recipientId]..sort();
-    final conversationId = 'conv_${ids[0]}_${ids[1]}';
-
-    final conv = chat.conversations
-        .where((c) => c.conversationId == conversationId)
-        .firstOrNull
-        ?.copyWith(remoteUsername: recipientUsername) ??
-        LocalConversation(
-          conversationId: conversationId,
-          currentUserId: myId,
-          currentDeviceId: chat.currentDeviceId ?? 'dev_main',
-          remoteUserId: recipientId,
-          remoteDeviceId: '${recipientId}_dev',
-          remoteUsername: recipientUsername,
-          createdAt: DateTime.now().toUtc(),
-          updatedAt: DateTime.now().toUtc(),
-        );
+    // The server conversation (real id + participants) is required for
+    // messages to be accepted; a locally invented "conv_<a>_<b>" id is
+    // rejected by the relay, so nothing would ever be delivered.
+    final conv = await chat.getOrCreateDirectConversation(
+      recipientUserId: recipientId,
+      fallbackDisplayName: recipientUsername,
+    );
+    if (!context.mounted) return;
 
     Navigator.of(context).push(
       SmoothPageRoute(

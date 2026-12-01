@@ -14,7 +14,6 @@ import '../../services/api_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/app_image_picker.dart';
 import '../../utils/app_snackbar.dart';
-import '../../utils/geo_distance_utils.dart';
 import '../../widgets/studio_app_bar.dart';
 import '../../widgets/studio_button.dart';
 import '../../widgets/studio_card.dart';
@@ -24,6 +23,7 @@ import '../../widgets/shimmer_loading.dart';
 import '../../widgets/animated_financial_text.dart';
 import 'edit_event_screen.dart';
 import '../../widgets/event_status_badge.dart';
+import '../../widgets/venue_directions.dart';
 import '../photographers/nearby_photographers_screen.dart';
 import '../invoice/invoice_preview_screen.dart';
 import '../../providers/invoices_provider.dart';
@@ -593,22 +593,6 @@ class _EventDetailsScreenState extends State<EventDetailsScreen>
                       auth = null;
                     }
                     final studio = auth?.user;
-                    double? distFromStudioKm;
-                    if (studio?.latitude != null &&
-                        studio?.longitude != null &&
-                        event.latitude != null &&
-                        event.longitude != null &&
-                        !studio!.latitude!.isNaN &&
-                        !studio.longitude!.isNaN &&
-                        !event.latitude!.isNaN &&
-                        !event.longitude!.isNaN) {
-                      distFromStudioKm = GeoDistanceUtils.calculateHaversineKm(
-                        studio.latitude!,
-                        studio.longitude!,
-                        event.latitude!,
-                        event.longitude!,
-                      );
-                    }
 
                     return Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -631,42 +615,14 @@ class _EventDetailsScreenState extends State<EventDetailsScreen>
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
-                              if (distFromStudioKm != null) ...[
-                                const SizedBox(height: 4),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: (distFromStudioKm < 25
-                                            ? AppColors.pastelMint
-                                            : AppColors.sky)
-                                        .withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(
-                                      color: (distFromStudioKm < 25
-                                              ? AppColors.pastelMint
-                                              : AppColors.sky)
-                                          .withValues(alpha: 0.35),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    distFromStudioKm < 0.05
-                                        ? 'At Studio (0 km)'
-                                        : distFromStudioKm < 1.0
-                                            ? '${(distFromStudioKm * 1000).round()} m from studio'
-                                            : '${distFromStudioKm.toStringAsFixed(1)} km from studio',
-                                    style: TextStyle(
-                                      color: distFromStudioKm < 25
-                                          ? AppColors.pastelMint
-                                          : AppColors.sky,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              ],
+                              const SizedBox(height: 6),
+                              VenueDirections(
+                                latitude: event.latitude,
+                                longitude: event.longitude,
+                                address: event.location,
+                                originLatitude: studio?.latitude,
+                                originLongitude: studio?.longitude,
+                              ),
                             ],
                           ),
                         ),

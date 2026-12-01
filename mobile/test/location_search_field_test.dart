@@ -69,7 +69,7 @@ void main() {
     controller.dispose();
   });
 
-  testWidgets('renders STEP 1 & STEP 2 cards without overflow on small screens', (tester) async {
+  testWidgets('renders the Google Maps search box without overflow on small screens', (tester) async {
     tester.view.physicalSize = const Size(320, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -89,14 +89,13 @@ void main() {
       ),
     );
 
-    // Verify STEP 1 Card
-    expect(find.text('STEP 1'), findsOneWidget);
-    expect(find.text('Open Google Maps App'), findsOneWidget);
-
-    // Verify STEP 2 Card
-    expect(find.text('STEP 2'), findsOneWidget);
-    expect(find.text('Paste Google Maps Link'), findsOneWidget);
-    expect(find.text('Paste'), findsOneWidget);
+    // Google Maps search is the only way to pick a location.
+    expect(find.text('Search your studio on Google Maps'), findsOneWidget);
+    expect(find.byKey(const ValueKey('google_place_search_field')), findsOneWidget);
+    // The old link-copy steps are gone.
+    expect(find.text('STEP 1'), findsNothing);
+    expect(find.text('STEP 2'), findsNothing);
+    expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox());
     controller.dispose();
@@ -123,12 +122,12 @@ void main() {
     expect(find.text('Vintage Palace, Karwan, Hyderabad'), findsOneWidget);
     expect(find.byIcon(Icons.close_rounded), findsOneWidget);
 
-    // Tapping close clears location and restores the STEP cards
+    // Tapping close clears the location and brings back the search box
     await tester.tap(find.byIcon(Icons.close_rounded));
     await tester.pumpAndSettle();
 
-    expect(find.text('STEP 1'), findsOneWidget);
-    expect(find.text('STEP 2'), findsOneWidget);
+    expect(find.text('Studio Location Verified'), findsNothing);
+    expect(find.byKey(const ValueKey('google_place_search_field')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox());
     controller.dispose();

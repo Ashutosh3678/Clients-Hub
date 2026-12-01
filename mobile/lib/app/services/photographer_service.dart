@@ -83,6 +83,24 @@ class PhotographerService {
     return list;
   }
 
+  /// Photographers closest to the signed-in user's studio, nearest first.
+  /// Throws [ApiException] with statusCode 409 when the user has no studio
+  /// location yet.
+  Future<NearbyPhotographers> nearMe({required String token, int limit = 20}) async {
+    final payload = await _api.get('/photographers/near-me?limit=$limit', token: token);
+    final raw = payload['photographers'];
+    final list = raw is List
+        ? raw
+            .whereType<Map>()
+            .map((item) => PhotographerProfile.fromJson(Map<String, dynamic>.from(item)))
+            .toList()
+        : <PhotographerProfile>[];
+    return NearbyPhotographers(
+      photographers: list,
+      radiusKm: (payload['radiusKm'] as num?)?.round() ?? 0,
+    );
+  }
+
   /// Report a photographer profile. Sends the report to the server for
   /// server-side storage and email notification to the moderation team.
   Future<void> reportPhotographer({
@@ -96,4 +114,13 @@ class PhotographerService {
       token: token,
     );
   }
+}
+
+/// Result of [PhotographerService.nearMe]: the photographers and the search
+/// radius (km) the server needed to find them.
+class NearbyPhotographers {
+  const NearbyPhotographers({required this.photographers, required this.radiusKm});
+
+  final List<PhotographerProfile> photographers;
+  final int radiusKm;
 }

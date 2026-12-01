@@ -43,4 +43,22 @@ function parseCorsOrigins(env = process.env) {
   return new Set(origins);
 }
 
-module.exports = { validateProductionConfig, validateRuntimeConfig, parseCorsOrigins };
+const LOCAL_DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?$/;
+
+/**
+ * Builds the origin check shared by Express CORS and Socket.IO.
+ * Production: only the explicit CORS_ORIGINS list.
+ * Development: also any http://localhost:<port>, because `flutter run -d chrome`
+ * serves the web app on a random port each run.
+ */
+function createOriginChecker(env = process.env) {
+  const allowed = parseCorsOrigins(env);
+  const allowLocalDev = env.NODE_ENV !== 'production';
+  return function isOriginAllowed(origin) {
+    if (!origin) return true; // native apps, curl, server-to-server
+    if (allowed.has(origin)) return true;
+    return allowLocalDev && LOCAL_DEV_ORIGIN.test(origin);
+  };
+}
+
+module.exports = { validateProductionConfig, validateRuntimeConfig, parseCorsOrigins, createOriginChecker };

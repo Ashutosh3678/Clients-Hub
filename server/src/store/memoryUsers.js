@@ -74,6 +74,9 @@ function publicFields(user) {
     paymentQrUrl: user.paymentQrUrl || '',
     googleId: user.googleId || '',
     appleId: user.appleId || '',
+    locationVerified: Boolean(user.locationVerifiedAt),
+    ratingAverage: 0,
+    ratingCount: 0,
   };
 }
 

@@ -22,6 +22,7 @@ class User {
     this.googleId = '',
     this.appleId = '',
     this.needsPasswordSetup = false,
+    this.locationVerified = false,
     this.latitude,
     this.longitude,
   });
@@ -48,6 +49,10 @@ class User {
   final String googleId;
   final String appleId;
   final bool needsPasswordSetup;
+
+  /// True when the studio location was picked on Google Maps (server-side
+  /// flag, so it holds across devices). Legacy users have it false.
+  final bool locationVerified;
   final double? latitude;
   final double? longitude;
 
@@ -125,6 +130,7 @@ class User {
       googleId: json['googleId'] as String? ?? '',
       appleId: json['appleId'] as String? ?? '',
       needsPasswordSetup: json['needsPasswordSetup'] as bool? ?? false,
+      locationVerified: json['locationVerified'] as bool? ?? false,
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
     );
@@ -154,6 +160,7 @@ class User {
       'googleId': googleId,
       'appleId': appleId,
       'needsPasswordSetup': needsPasswordSetup,
+      'locationVerified': locationVerified,
       'latitude': latitude,
       'longitude': longitude,
     };
@@ -180,6 +187,7 @@ class User {
     String? googleId,
     String? appleId,
     bool? needsPasswordSetup,
+    bool? locationVerified,
     double? latitude,
     double? longitude,
   }) {
@@ -206,6 +214,7 @@ class User {
       googleId: googleId ?? this.googleId,
       appleId: appleId ?? this.appleId,
       needsPasswordSetup: needsPasswordSetup ?? this.needsPasswordSetup,
+      locationVerified: locationVerified ?? this.locationVerified,
       latitude: latitude ?? this.latitude,
       longitude: longitude ?? this.longitude,
     );

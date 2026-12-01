@@ -64,6 +64,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   List<String> _selectedCategories = [];
   double? _studioLatitude;
   double? _studioLongitude;
+  String? _studioPlaceId;
 
   Timer? _usernameDebounce;
   bool _isCheckingUsername = false;
@@ -97,7 +98,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
     _selectedCategories = List<String>.from(user?.categories ?? []);
     final auth = context.read<AuthProvider>();
-    final hasVerifiedMaps = auth.hasVerifiedGoogleMaps;
+    final hasVerifiedMaps = auth.isLocationVerified;
     if (hasVerifiedMaps && user?.hasVerifiedLocation == true) {
       _studioLatitude = user?.latitude;
       _studioLongitude = user?.longitude;
@@ -152,7 +153,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         : (user.city.isNotEmpty ? user.city : '');
     _selectedCategories = List<String>.from(user.categories);
     final auth = context.read<AuthProvider>();
-    final hasVerifiedMaps = auth.hasVerifiedGoogleMaps;
+    final hasVerifiedMaps = auth.isLocationVerified;
     if (hasVerifiedMaps && user.hasVerifiedLocation) {
       _studioLatitude = user.latitude;
       _studioLongitude = user.longitude;
@@ -498,6 +499,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
     };
     if (_studioLatitude != null) payload['latitude'] = _studioLatitude;
     if (_studioLongitude != null) payload['longitude'] = _studioLongitude;
+    if (_studioLatitude != null && _studioLongitude != null) {
+      // Locations can only be picked through Google Maps search or a
+      // Google Maps link, so the server marks the studio as verified.
+      payload['locationVerified'] = true;
+      if (_studioPlaceId != null) payload['locationPlaceId'] = _studioPlaceId;
+    }
     final success = await auth.updateProfile(payload);
     if (!mounted) return;
     if (success) {
@@ -2061,7 +2068,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           const SizedBox(height: 14),
           // Studio Location — geocodes venue to lat/lng automatically
           LocationSearchField(
-            label: 'Studio Location',
+            label: 'Studio Location *',
             hint: 'Search studio address or venue…',
             controller: _locationSearch,
             initialLatitude: _studioLatitude,
@@ -2070,6 +2077,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               setState(() {
                 _studioLatitude = result.latitude;
                 _studioLongitude = result.longitude;
+                _studioPlaceId = result.placeId;
                 if (result.country != null && result.country!.trim().isNotEmpty) {
                   _country.text = result.country!.trim();
                 }

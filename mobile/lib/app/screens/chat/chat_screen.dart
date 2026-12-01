@@ -17,6 +17,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
 import '../../services/photographer_service.dart';
 import '../../theme/app_colors.dart';
+import '../../utils/app_snackbar.dart';
 import '../../utils/launcher_utils.dart';
 import 'conversation_list_screen.dart' show ChatInitialsAvatar;
 import 'report_message_sheet.dart';
@@ -320,8 +321,22 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       }
       _scrollToBottom();
-    } catch (_) {
-      // Message persisted as failed — user can retry from list.
+    } catch (e) {
+      // Never fail silently: say why, and give the text back so the user can
+      // retry. (Failures after encryption are also shown as a failed bubble.)
+      if (mounted) {
+        if (_inputController.text.isEmpty) {
+          _inputController.text = text;
+          _inputController.selection =
+              TextSelection.collapsed(offset: text.length);
+        }
+        AppSnackBar.error(
+          context,
+          e is SecureChatUnavailableException
+              ? e.message
+              : 'Message not sent. Please try again.',
+        );
+      }
     } finally {
       if (mounted) setState(() => _isSending = false);
     }
@@ -473,6 +488,40 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
       body: Column(
         children: [
+          // Explains up front when secure chat can't work on this phone,
+          // instead of messages silently disappearing.
+          Selector<ChatProvider, String?>(
+            selector: (_, chat) => chat.secureChatError,
+            builder: (context, error, _) => error == null
+                ? const SizedBox.shrink()
+                : Container(
+                    key: const ValueKey('secure_chat_error_banner'),
+                    width: double.infinity,
+                    margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.redAccent.withValues(alpha: isDark ? 0.16 : 0.08),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.redAccent.withValues(alpha: 0.4)),
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Icon(Icons.lock_reset_rounded, color: Colors.redAccent, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            error,
+                            style: TextStyle(
+                              color: isDark ? Colors.white : const Color(0xFF7F1D1D),
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
           Expanded(
             child: Consumer<ChatProvider>(
               builder: (context, chat, _) {

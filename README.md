@@ -38,6 +38,29 @@ node scripts/get-gmail-refresh-token.js
 
 The OAuth client must allow `http://localhost:3000/oauth2callback` as a redirect URI, and the consent flow must grant the `gmail.send` scope. Keep the refresh token private. The original SMTP path remains available as a fallback when Gmail API OAuth is not configured.
 
+## Google Maps
+
+Venue search, geocoding, reverse geocoding and drive times use Google Maps
+Platform **through the API**: the key lives only on the server and the app calls
+`/api/maps/*`. Without a key the API falls back to OpenStreetMap.
+
+Add to `server/.env` (not the mobile `.env`):
+
+```env
+GOOGLE_MAPS_API_KEY=your-google-maps-api-key
+```
+
+In Google Cloud Console, on the key's project:
+
+1. Enable **Places API (New)**, **Geocoding API** and **Routes API**, with billing on.
+2. Restrict the key: **API restrictions** → those three APIs only. **Application
+   restrictions** → IP addresses of your server (leave unrestricted while
+   testing locally).
+
+Restart the API, then `GET /api/maps/status` (signed in) returns
+`{"provider":"google"}`. "Directions" buttons open Google Maps navigation and
+need no key.
+
 ## Google Play review account
 
 Set these environment variables on the deployed backend:

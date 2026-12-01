@@ -7,6 +7,7 @@ import '../../models/invoice.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/studio_button.dart';
 import '../../widgets/studio_text_field.dart';
+import '../../utils/title_case_formatter.dart';
 
 enum InvoiceSheetAction { paid, partial, extendDue, share, delete }
 
@@ -167,6 +168,8 @@ class _AddDeliverableSheetState extends State<AddDeliverableSheet> {
                     children: [
                       Expanded(
                         child: TextFormField(
+                          inputFormatters: const [TitleCaseTextFormatter()],
+                          textCapitalization: TextCapitalization.words,
                           controller: _nameControllers[index],
                           focusNode: _focusNodes[index],
                           textInputAction: TextInputAction.next,

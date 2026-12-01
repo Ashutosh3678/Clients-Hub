@@ -11,6 +11,7 @@ import '../../services/photographer_request_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/app_snackbar.dart';
 import '../../widgets/location_search_field.dart';
+import '../../utils/title_case_formatter.dart';
 
 class CreateRequestSheet extends StatefulWidget {
   const CreateRequestSheet({
@@ -156,6 +157,7 @@ class _CreateRequestSheetState extends State<CreateRequestSheet> {
         displayName: place.displayName,
         latitude: place.latitude,
         longitude: place.longitude,
+        placeId: place.placeId ?? '',
         city: place.city,
         district: place.district,
         state: place.state,
@@ -376,6 +378,8 @@ class _CreateRequestSheetState extends State<CreateRequestSheet> {
                     ),
                     const SizedBox(height: 6),
                     TextFormField(
+                      inputFormatters: const [TitleCaseTextFormatter()],
+                      textCapitalization: TextCapitalization.words,
                       controller: _titleController,
                       decoration: InputDecoration(
                         hintText: 'e.g. Need 2 Drone Operators & LED screen',
@@ -525,6 +529,8 @@ class _CreateRequestSheetState extends State<CreateRequestSheet> {
                     ),
                     const SizedBox(height: 6),
                     TextFormField(
+                      inputFormatters: const [TitleCaseTextFormatter()],
+                      textCapitalization: TextCapitalization.words,
                       controller: _budgetController,
                       decoration: InputDecoration(
                         hintText: 'e.g. ₹15,000 or Negotiable',
@@ -588,6 +594,8 @@ class _CreateRequestSheetState extends State<CreateRequestSheet> {
                       children: [
                         Expanded(
                           child: TextFormField(
+                            inputFormatters: const [TitleCaseTextFormatter()],
+                            textCapitalization: TextCapitalization.words,
                             controller: _customRequirementController,
                             decoration: InputDecoration(
                               hintText: 'Add custom gear/requirement...',
@@ -625,6 +633,8 @@ class _CreateRequestSheetState extends State<CreateRequestSheet> {
                     ),
                     const SizedBox(height: 6),
                     TextFormField(
+                      inputFormatters: const [TitleCaseTextFormatter()],
+                      textCapitalization: TextCapitalization.words,
                       controller: _descriptionController,
                       maxLines: 4,
                       decoration: InputDecoration(

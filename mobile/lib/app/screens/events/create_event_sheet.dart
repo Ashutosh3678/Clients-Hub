@@ -22,6 +22,7 @@ import '../../widgets/location_search_field.dart';
 import '../../widgets/studio_button.dart';
 import '../../widgets/studio_text_field.dart';
 import '../profile/profile_screen.dart';
+import '../../utils/title_case_formatter.dart';
 
 enum _DateMode { singleDay, dateRange, continuesAfter }
 
@@ -2140,6 +2141,8 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 20),
                     child: TextField(
+                      inputFormatters: const [TitleCaseTextFormatter()],
+                      textCapitalization: TextCapitalization.words,
                       autofocus: false,
                       onChanged: (val) => setModalState(() => query = val),
                       decoration: InputDecoration(
@@ -2607,6 +2610,8 @@ class _CreateEventSheetState extends State<CreateEventSheet> {
               children: [
                 Expanded(
                   child: TextFormField(
+                    inputFormatters: const [TitleCaseTextFormatter()],
+                    textCapitalization: TextCapitalization.words,
                     controller: _receiptItemControllers[index],
                     focusNode: _receiptItemFocusNodes[index],
                     textInputAction: TextInputAction.next,

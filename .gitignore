@@ -62,5 +62,10 @@ Thumbs.db
 .agents/
 .gemini/
 
-# Flutter SDK local install
-flutter/
+# Flutter SDK local install (repo root only). Anchored with a leading slash:
+# an unanchored "flutter/" also ignored mobile/windows/flutter/ and
+# mobile/linux/flutter/, whose CMakeLists.txt the desktop builds need.
+/flutter/
+# Generated per machine by the Flutter tool
+mobile/windows/flutter/ephemeral/
+mobile/linux/flutter/ephemeral/

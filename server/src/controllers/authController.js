@@ -1,7 +1,6 @@
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { validationResult } = require("express-validator");
-const https = require("https");
 
 const userRepository = require("../repositories/userRepository");
 const otpService = require("../services/otpService");
@@ -11,34 +10,8 @@ const { uploadToCloudinary } = require("../config/cloudinary");
 const logger = require("../config/logger");
 const reviewAccounts = require("../services/playReviewAccountService");
 
-const PHOTON_BASE_URL =
-  process.env.PHOTON_API_URL || "https://photon.komoot.io/api";
-
-/**
- * Geocode a free-text address/city to {lat, lng} using the Photon OSM API.
- * Returns null on failure — never throws.
- */
-async function geocodeAddress(text) {
-  if (!text || !text.trim()) return null;
-  const encoded = encodeURIComponent(text.trim());
-  const url = `${PHOTON_BASE_URL}/?q=${encoded}&limit=1`;
-  return new Promise((resolve) => {
-    https.get(url, { headers: { 'User-Agent': 'IStudioApp/1.0' } }, (res) => {
-      let data = '';
-      res.on('data', (chunk) => { data += chunk; });
-      res.on('end', () => {
-        try {
-          const json = JSON.parse(data);
-          const feature = json.features && json.features[0];
-          if (!feature) return resolve(null);
-          const coords = feature.geometry && feature.geometry.coordinates;
-          if (!coords || coords.length < 2) return resolve(null);
-          resolve({ lat: coords[1], lng: coords[0] });
-        } catch { resolve(null); }
-      });
-    }).on('error', () => resolve(null)).setTimeout(4000, function () { this.destroy(); resolve(null); });
-  });
-}
+// Google Maps when GOOGLE_MAPS_API_KEY is set, otherwise OpenStreetMap.
+const { geocodeAddress } = require("../utils/geocoding");
 
 function logCaught(req, message, error) {
   const meta = logger.fromRequest(req, error);
@@ -440,6 +413,33 @@ async function updateProfile(req, res) {
       fields.longitude = !isNaN(lng) ? lng : null;
     }
 
+    // Studio location is mandatory: it can be replaced but never removed.
+    if (req.body.latitude !== undefined || req.body.longitude !== undefined) {
+      const lat = fields.latitude;
+      const lng = fields.longitude;
+      const valid = typeof lat === "number" && typeof lng === "number" &&
+        Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(lat === 0 && lng === 0);
+      if (!valid) {
+        return res.status(400).json({
+          success: false,
+          code: "LOCATION_REQUIRED",
+          message: "Studio location is required. Search your studio on Google Maps.",
+        });
+      }
+      // The app sends locationVerified when the pin came from Google Maps.
+      if (req.body.locationVerified === true) {
+        fields.locationVerifiedAt = new Date();
+        fields.locationPlaceId = String(req.body.locationPlaceId || "").trim().slice(0, 300);
+      }
+    }
+    if (fields.address !== undefined && !String(fields.address).trim()) {
+      return res.status(400).json({
+        success: false,
+        code: "LOCATION_REQUIRED",
+        message: "Studio address is required.",
+      });
+    }
+
     // Username change — check availability
     if (req.body.username !== undefined) {
       const newUsername = String(req.body.username || "").trim();
@@ -502,6 +502,9 @@ async function updateProfile(req, res) {
           if (geo) {
             fields.latitude = geo.lat;
             fields.longitude = geo.lng;
+            // Guessed from typed text, not picked on Google Maps.
+            fields.locationVerifiedAt = null;
+            fields.locationPlaceId = "";
           }
         } catch { /* non-critical — silently skip */ }
       }
