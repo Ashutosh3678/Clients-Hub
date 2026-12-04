@@ -21,6 +21,7 @@ const {
   getOrCreateDirectConversation,
   listConversations,
   getConversationMessages,
+  postDirectMessage,
   getUserChatProfile,
 } = require('../controllers/conversationController');
 
@@ -104,6 +105,11 @@ router.get(
   '/conversations/:conversationId/messages',
   requireActiveDevice,
   getConversationMessages,
+);
+router.post(
+  '/conversations/:conversationId/messages',
+  requireActiveDevice,
+  postDirectMessage,
 );
 
 // Offline delivery: undelivered ciphertext for the calling device

@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
 
 import '../models/device_registry.dart';
 import '../models/local_message.dart';
+import 'api_config.dart';
 import 'local_message_store.dart';
 import 'olm_message_crypto_service.dart';
 
@@ -96,17 +100,25 @@ class EncryptedChatTransportService {
     LocalMessageStore? localStore,
     this.localUserId,
     this.localDeviceId,
+    this.readAuthToken,
+    http.Client? httpClient,
   })  : _socket = socketClient,
         _crypto = cryptoService,
-        _store = localStore {
+        _store = localStore,
+        _http = httpClient ?? http.Client() {
     _initSubscriptions();
   }
 
   final ChatSocketClient _socket;
   final OlmMessageCryptoService _crypto;
   final LocalMessageStore? _store;
+  final http.Client _http;
   final String? localUserId;
   final String? localDeviceId;
+
+  /// Returns the signed-in access token so a message can be posted over HTTP
+  /// when the socket is not connected. Null skips the HTTP fallback.
+  final String? Function()? readAuthToken;
 
   final StreamController<ReceivedEncryptedMessage> _incomingMessagesController =
       StreamController<ReceivedEncryptedMessage>.broadcast();
@@ -150,10 +162,6 @@ class EncryptedChatTransportService {
     required String plaintext,
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    if (!_socket.isConnected) {
-      throw const TransportNotConnectedException('Socket is not connected.');
-    }
-
     _validateClientMessageId(clientMessageId);
 
     // 1. Encrypt message locally using genuine Vodozemac Olm session
@@ -183,9 +191,6 @@ class EncryptedChatTransportService {
       );
     }
 
-    final completer = Completer<SentMessageAck>();
-    _pendingAcks[clientMessageId] = completer;
-
     // 3. Prepare transport envelope with blind olmPayload (NO PLAINTEXT)
     final transportPayload = <String, dynamic>{
       'conversationId': conversationId,
@@ -199,25 +204,15 @@ class EncryptedChatTransportService {
       },
     };
 
-    // 4. Emit encrypted envelope to blind relay
-    _socket.emit('msg:send', transportPayload);
-    if (localMessage != null && store != null) {
-      await store.markMessageSent(
-        currentUserId: currentUserId,
-        localId: localMessage.localId,
-      );
-    }
-
-    // 5. Await relay server acknowledgment
+    // 4. Deliver the ciphertext. Prefer the live socket, and fall back to HTTP
+    // so a message still reaches the other photographer when the socket is down.
+    // The same clientMessageId makes a second delivery idempotent.
     try {
-      final ack = await completer.future.timeout(
-        timeout,
-        onTimeout: () {
-          _pendingAcks.remove(clientMessageId);
-          throw TransportTimeoutException(
-            'Timeout waiting for message acknowledgment (clientMessageId: $clientMessageId).',
-          );
-        },
+      final ack = await _deliverEnvelope(
+        payload: transportPayload,
+        clientMessageId: clientMessageId,
+        senderDeviceId: currentDeviceId,
+        timeout: timeout,
       );
       if (localMessage != null && store != null) {
         await store.markMessageAcknowledged(
@@ -238,6 +233,86 @@ class EncryptedChatTransportService {
     }
   }
 
+  Future<SentMessageAck> _deliverEnvelope({
+    required Map<String, dynamic> payload,
+    required String clientMessageId,
+    required String senderDeviceId,
+    required Duration timeout,
+  }) async {
+    if (_socket.isConnected) {
+      final completer = Completer<SentMessageAck>();
+      _pendingAcks[clientMessageId] = completer;
+      _socket.emit('msg:send', payload);
+      try {
+        return await completer.future.timeout(
+          timeout,
+          onTimeout: () {
+            _pendingAcks.remove(clientMessageId);
+            throw TransportTimeoutException(
+              'Timeout waiting for message acknowledgment (clientMessageId: $clientMessageId).',
+            );
+          },
+        );
+      } on TransportTimeoutException {
+        final httpAck = await _postEnvelope(payload, senderDeviceId: senderDeviceId);
+        if (httpAck != null) return httpAck;
+        rethrow;
+      }
+    }
+
+    final httpAck = await _postEnvelope(payload, senderDeviceId: senderDeviceId);
+    if (httpAck != null) return httpAck;
+    throw const TransportNotConnectedException('Socket is not connected.');
+  }
+
+  /// Posts the same blind ciphertext the socket would send. Returns null when
+  /// HTTP is not configured or the server cannot be reached.
+  Future<SentMessageAck?> _postEnvelope(
+    Map<String, dynamic> payload, {
+    required String senderDeviceId,
+  }) async {
+    final token = readAuthToken?.call();
+    final conversationId = payload['conversationId'] as String? ?? '';
+    if (token == null || token.isEmpty || conversationId.isEmpty || senderDeviceId.isEmpty) {
+      return null;
+    }
+    try {
+      final uri = Uri.parse(
+        '${ApiConfig.baseUrl}/chat/conversations/$conversationId/messages',
+      );
+      final response = await _http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+              'x-device-id': senderDeviceId,
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200 && response.statusCode != 201) {
+        return null;
+      }
+      final body = jsonDecode(response.body);
+      if (body is! Map) return null;
+      final map = Map<String, dynamic>.from(body);
+      if (map['success'] != true || (map['messageId'] as String? ?? '').isEmpty) {
+        return null;
+      }
+      return SentMessageAck(
+        messageId: map['messageId'] as String,
+        clientMessageId: map['clientMessageId'] as String? ?? payload['clientMessageId'] as String? ?? '',
+        conversationId: map['conversationId'] as String? ?? conversationId,
+        serverReceivedAt: DateTime.tryParse(map['serverReceivedAt'] as String? ?? '')?.toUtc() ??
+            DateTime.now().toUtc(),
+        isDuplicate: map['isDuplicate'] as bool? ?? false,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Retries sending a previously failed outgoing message without re-encrypting.
   ///
   /// Reuses the exact persisted [OlmCiphertextEnvelope] stored at rest,
@@ -251,10 +326,6 @@ class EncryptedChatTransportService {
     final store = _store;
     if (store == null) {
       throw const TransportGeneralException('LocalMessageStore is not configured for retry.');
-    }
-
-    if (!_socket.isConnected) {
-      throw const TransportNotConnectedException('Socket is not connected.');
     }
 
     final message = await store.getMessageByLocalId(
@@ -280,9 +351,6 @@ class EncryptedChatTransportService {
       throw TransportValidationException('Persisted ciphertext envelope not found for localId $localId.');
     }
 
-    final completer = Completer<SentMessageAck>();
-    _pendingAcks[message.clientMessageId] = completer;
-
     final transportPayload = <String, dynamic>{
       'conversationId': message.conversationId,
       'recipientUserId': message.recipientUserId,
@@ -295,21 +363,17 @@ class EncryptedChatTransportService {
       },
     };
 
-    _socket.emit('msg:send', transportPayload);
     await store.markMessageSent(
       currentUserId: currentUserId,
       localId: localId,
     );
 
     try {
-      final ack = await completer.future.timeout(
-        timeout,
-        onTimeout: () {
-          _pendingAcks.remove(message.clientMessageId);
-          throw TransportTimeoutException(
-            'Timeout waiting for message acknowledgment (clientMessageId: ${message.clientMessageId}).',
-          );
-        },
+      final ack = await _deliverEnvelope(
+        payload: transportPayload,
+        clientMessageId: message.clientMessageId,
+        senderDeviceId: currentDeviceId,
+        timeout: timeout,
       );
       await store.markMessageAcknowledged(
         currentUserId: currentUserId,
@@ -551,9 +615,6 @@ class EncryptedChatTransportService {
     required List<KnownDevice> targetDevices,
     Duration timeout = const Duration(seconds: 15),
   }) async {
-    if (!_socket.isConnected) {
-      throw const TransportNotConnectedException('Socket is not connected.');
-    }
     _validateClientMessageId(baseClientMessageId);
 
     final results = <DeviceDeliveryResult>[];

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 
+import '../../models/local_conversation.dart';
 import '../../models/photographer_request.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
@@ -1078,10 +1079,21 @@ class _RequestDetailSheetState extends State<RequestDetailSheet> {
     // The server conversation (real id + participants) is required for
     // messages to be accepted; a locally invented "conv_<a>_<b>" id is
     // rejected by the relay, so nothing would ever be delivered.
-    final conv = await chat.getOrCreateDirectConversation(
-      recipientUserId: recipientId,
-      fallbackDisplayName: recipientUsername,
-    );
+    final LocalConversation conv;
+    try {
+      conv = await chat.getOrCreateDirectConversation(
+        recipientUserId: recipientId,
+        fallbackDisplayName: recipientUsername,
+      );
+    } on SecureChatUnavailableException catch (e) {
+      if (context.mounted) AppSnackBar.error(context, e.message);
+      return;
+    } catch (_) {
+      if (context.mounted) {
+        AppSnackBar.error(context, "Couldn't start this chat. Please try again.");
+      }
+      return;
+    }
     if (!context.mounted) return;
 
     Navigator.of(context).push(

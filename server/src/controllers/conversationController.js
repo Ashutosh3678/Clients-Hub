@@ -3,6 +3,8 @@ const Conversation = require('../models/Conversation');
 const MessageEnvelope = require('../models/MessageEnvelope');
 const User = require('../models/User');
 const logger = require('../config/logger');
+const { getIo } = require('../services/socketService');
+const { RelayRejection, relayDirectMessage } = require('../services/directMessageRelay');
 
 /**
  * Find or create a direct (1-to-1) conversation between the authenticated user and another user.
@@ -150,6 +152,43 @@ async function getConversationMessages(req, res) {
   }
 }
 
+/**
+ * POST /api/chat/conversations/:conversationId/messages
+ * Same blind relay as socket `msg:send`. Used when the sender has no live socket.
+ */
+async function postDirectMessage(req, res) {
+  try {
+    const ack = await relayDirectMessage({
+      io: getIo(),
+      userId: req.userId,
+      deviceId: req.deviceId,
+      data: {
+        ...(req.body || {}),
+        conversationId: req.params.conversationId,
+      },
+    });
+    return res.status(ack.isDuplicate ? 200 : 201).json(ack);
+  } catch (error) {
+    if (error instanceof RelayRejection) {
+      return res.status(error.status).json({
+        success: false,
+        message: error.message,
+        code: error.code,
+      });
+    }
+    logger.error('Failed to relay direct message', {
+      userId: req.userId,
+      conversationId: req.params.conversationId,
+      error: error.message,
+    });
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to send message.',
+      code: 'INTERNAL_ERROR',
+    });
+  }
+}
+
 async function getUserChatProfile(req, res) {
   try {
     const { userId } = req.params;
@@ -181,5 +220,6 @@ module.exports = {
   getOrCreateDirectConversation,
   listConversations,
   getConversationMessages,
+  postDirectMessage,
   getUserChatProfile,
 };

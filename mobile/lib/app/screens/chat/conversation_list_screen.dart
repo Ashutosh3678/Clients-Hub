@@ -7,6 +7,7 @@ import '../../models/local_conversation.dart';
 import '../../providers/chat_provider.dart';
 import '../../routes/smooth_page_route.dart';
 import '../../services/photographer_service.dart';
+import '../../utils/app_snackbar.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/shimmer_loading.dart';
 import '../../widgets/studio_app_bar.dart';
@@ -222,10 +223,21 @@ class _ConversationListScreenState extends State<ConversationListScreen>
                       final recipientId = match?.id ?? input;
                       final displayName = match?.displayName ?? input;
 
-                      final conv = await auth.getOrCreateDirectConversation(
-                        recipientUserId: recipientId,
-                        fallbackDisplayName: displayName,
-                      );
+                      final LocalConversation conv;
+                      try {
+                        conv = await auth.getOrCreateDirectConversation(
+                          recipientUserId: recipientId,
+                          fallbackDisplayName: displayName,
+                        );
+                      } on SecureChatUnavailableException catch (e) {
+                        if (ctx.mounted) AppSnackBar.error(ctx, e.message);
+                        return;
+                      } catch (_) {
+                        if (ctx.mounted) {
+                          AppSnackBar.error(ctx, "Couldn't start this chat. Please try again.");
+                        }
+                        return;
+                      }
 
                       if (!ctx.mounted) return;
                       Navigator.pop(ctx);

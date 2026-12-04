@@ -162,12 +162,12 @@ class SecureVaultService {
   // --- Wipe Session ---
 
   Future<void> clearAllSessionData() async {
-    try {
-      await _storage.deleteAll();
-    } catch (_) {
-      await deleteToken();
-      await deleteUser();
-    }
+    // Only the signed-in session. deleteAll() also erases every account's
+    // encryption keys and chat text, which live in this same secure store.
+    // After that wipe the other photographer can no longer decrypt messages,
+    // and this account's sent text disappears from the thread.
+    await deleteToken();
+    await deleteUser();
   }
 
   // ── E2EE Crypto Storage ────────────────────────────────────────────────────

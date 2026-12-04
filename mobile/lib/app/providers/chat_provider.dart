@@ -448,6 +448,7 @@ class ChatProvider extends ChangeNotifier {
       try {
         await syncConversationsFromServer();
         await syncPendingMessages();
+        await _retryFailedOutgoing();
       } finally {
         _syncInFlight = null;
       }
@@ -533,6 +534,7 @@ class ChatProvider extends ChangeNotifier {
           localStore: _store,
           localUserId: userId,
           localDeviceId: deviceId,
+          readAuthToken: () => _token,
         );
         _socketClient = socketClient;
         setTransport(transport);
@@ -570,86 +572,92 @@ class ChatProvider extends ChangeNotifier {
       throw StateError('Cannot start conversation: user is not authenticated.');
     }
 
-    if (token != null) {
-      try {
-        final uri = Uri.parse('${ApiConfig.baseUrl}/chat/conversations/direct');
-        final response = await http
-            .post(
-              uri,
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $token',
-                'x-device-id': ?_deviceId,
-              },
-              body: jsonEncode({'recipientUserId': recipientUserId}),
-            )
-            .timeout(const Duration(seconds: 15));
-
-        if (response.statusCode == 200 || response.statusCode == 201) {
-          final body = jsonDecode(response.body) as Map<String, dynamic>;
-          final convData = body['conversation'] as Map<String, dynamic>?;
-          if (convData != null) {
-            final convId = convData['_id']?.toString() ?? '';
-            final participants =
-                convData['participants'] as List<dynamic>? ?? [];
-            final otherUser =
-                participants.firstWhere(
-                      (p) =>
-                          p is Map && p['_id']?.toString() == recipientUserId,
-                      orElse: () => null,
-                    )
-                    as Map<String, dynamic>?;
-
-            final displayName =
-                (otherUser?['studioName'] as String?)?.isNotEmpty == true
-                ? otherUser!['studioName'] as String
-                : (otherUser?['username'] as String? ??
-                      fallbackDisplayName ??
-                      'Photographer');
-
-            if (convId.isNotEmpty) {
-              final localConv = LocalConversation(
-                conversationId: convId,
-                currentUserId: userId,
-                currentDeviceId: _deviceId ?? '${userId}_d1',
-                remoteUserId: recipientUserId,
-                remoteDeviceId: '${recipientUserId}_dev',
-                remoteUsername: displayName,
-                createdAt: DateTime.now().toUtc(),
-                updatedAt: DateTime.now().toUtc(),
-              );
-              await _store.saveConversation(localConv);
-              await _loadConversations();
-              notifyListeners();
-              return localConv;
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint(
-          '[ChatProvider] getOrCreateDirectConversation remote error: $e',
-        );
-      }
+    if (token == null || token.isEmpty) {
+      throw const SecureChatUnavailableException('Sign in again to chat.');
     }
 
-    // Offline / local fallback
-    final ids = [userId, recipientUserId]..sort();
-    final fallbackId = 'conv_${ids[0]}_${ids[1]}';
-    final fallbackConv = LocalConversation(
-      conversationId: fallbackId,
-      currentUserId: userId,
-      currentDeviceId: _deviceId ?? '${userId}_d1',
-      remoteUserId: recipientUserId,
-      remoteDeviceId: '${recipientUserId}_dev',
-      remoteUsername: fallbackDisplayName ?? 'User',
-      createdAt: DateTime.now().toUtc(),
-      updatedAt: DateTime.now().toUtc(),
-    );
-    await _store.saveConversation(fallbackConv);
-    await _loadConversations();
-    notifyListeners();
-    return fallbackConv;
+    try {
+      final uri = Uri.parse('${ApiConfig.baseUrl}/chat/conversations/direct');
+      final response = await http
+          .post(
+            uri,
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+              'x-device-id': ?_deviceId,
+            },
+            body: jsonEncode({'recipientUserId': recipientUserId}),
+          )
+          .timeout(const Duration(seconds: 15));
+
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        final body = jsonDecode(response.body) as Map<String, dynamic>;
+        final convData = body['conversation'] as Map<String, dynamic>?;
+        final convId = _readServerId(convData?['_id']) ?? _readServerId(convData?['id']) ?? '';
+        if (convData != null && _isServerConversationId(convId)) {
+          final participants = convData['participants'] as List<dynamic>? ?? [];
+          final otherUser = participants.cast<dynamic>().where((p) {
+            if (p is! Map) return false;
+            final id = _readServerId(p['_id']) ?? _readServerId(p['id']);
+            return id == recipientUserId;
+          }).firstOrNull as Map<String, dynamic>?;
+
+          final displayName = (otherUser?['studioName'] as String?)?.isNotEmpty == true
+              ? otherUser!['studioName'] as String
+              : (otherUser?['username'] as String? ?? fallbackDisplayName ?? 'Photographer');
+
+          final ids = [userId, recipientUserId]..sort();
+          await _store.reassignConversationMessages(
+            userId: userId,
+            fromConversationId: 'conv_${ids[0]}_${ids[1]}',
+            toConversationId: convId,
+          );
+
+          final localConv = LocalConversation(
+            conversationId: convId,
+            currentUserId: userId,
+            currentDeviceId: _deviceId ?? '${userId}_d1',
+            remoteUserId: recipientUserId,
+            remoteDeviceId: '${recipientUserId}_dev',
+            remoteUsername: displayName,
+            createdAt: DateTime.now().toUtc(),
+            updatedAt: DateTime.now().toUtc(),
+          );
+          await _store.saveConversation(localConv);
+          await _loadConversations();
+          notifyListeners();
+          return localConv;
+        }
+      }
+
+      String serverMessage = 'Unable to start the conversation. Please try again.';
+      try {
+        final body = jsonDecode(response.body);
+        if (body is Map && body['message'] is String && (body['message'] as String).isNotEmpty) {
+          serverMessage = body['message'] as String;
+        }
+      } catch (_) {}
+      throw SecureChatUnavailableException(serverMessage);
+    } on SecureChatUnavailableException {
+      rethrow;
+    } catch (e) {
+      debugPrint('[ChatProvider] getOrCreateDirectConversation remote error: $e');
+      throw const SecureChatUnavailableException(
+        "Couldn't reach the server to start this chat. Check your connection and try again.",
+      );
+    }
   }
+
+  String? _readServerId(dynamic value) {
+    if (value is String && value.trim().isNotEmpty) return value.trim();
+    if (value is Map) {
+      final oid = value[r'$oid'];
+      if (oid is String && oid.trim().isNotEmpty) return oid.trim();
+    }
+    return null;
+  }
+
+  bool _isServerConversationId(String id) => RegExp(r'^[a-fA-F0-9]{24}$').hasMatch(id);
 
   /// Synchronizes existing conversations from the server.
   Future<void> syncConversationsFromServer() async {
@@ -1079,9 +1087,13 @@ class ChatProvider extends ChangeNotifier {
   }
 
   // ── Load Messages for a Conversation ───────────────────────────────────────
+  final Map<String, int> _messageLoadGeneration = {};
+
   Future<void> loadMessages(String conversationId) async {
     final userId = _userId;
     if (userId == null) return;
+    final generation = (_messageLoadGeneration[conversationId] ?? 0) + 1;
+    _messageLoadGeneration[conversationId] = generation;
     _messagesLoading[conversationId] = true;
     _messagesError[conversationId] = null;
     notifyListeners();
@@ -1091,13 +1103,14 @@ class ChatProvider extends ChangeNotifier {
         conversationId: conversationId,
         loadBodies: true,
       );
-      if (_userId != userId) return;
+      if (_userId != userId || _messageLoadGeneration[conversationId] != generation) return;
       _messages[conversationId] = msgs;
       _messagesError[conversationId] = null;
       // Reset unread when user opens conversation.
       _unreadCounts[conversationId] = 0;
-      // Sync any offline/pending messages from the server
+      // Pull anything the other photographer sent while we were away.
       syncMessagesFromServer(conversationId);
+      syncPendingMessages();
     } catch (_) {
       _messagesError[conversationId] = 'Failed to load messages.';
     } finally {
@@ -1625,8 +1638,27 @@ class ChatProvider extends ChangeNotifier {
       }
     }
 
+    final ready = await OlmSessionService.instance.hasSession(
+      currentUserId: currentUserId,
+      currentDeviceId: currentDeviceId,
+      remoteUserId: recipientUserId,
+      remoteDeviceId: targetDeviceId,
+    );
+    if (!ready || _isPlaceholderDeviceId(targetDeviceId)) {
+      throw SecureChatUnavailableException(
+        _secureChatError ??
+            "Couldn't open a secure chat with this photographer. Ask them to open the app, then try again.",
+      );
+    }
+
     return targetDeviceId;
   }
+
+  /// Conversation records are created with a stand-in device id (`<user>_dev`)
+  /// until the recipient's real device is claimed. Sending to that stand-in is
+  /// rejected by the server, so the other person never sees the message.
+  bool _isPlaceholderDeviceId(String deviceId) =>
+      deviceId.endsWith('_dev') || deviceId.endsWith('_d1') || deviceId == 'dev_main';
 
   /// Plain-language reason a recipient's keys could not be fetched.
   String _describeClaimError(Object e) =>
@@ -1712,6 +1744,7 @@ class ChatProvider extends ChangeNotifier {
           currentDeviceId: deviceId,
           recipientUserId: recipientUserId,
           candidateDeviceId: recipientDeviceId,
+          conversationId: conversationId,
         );
 
         await transport.sendEncryptedMessage(
@@ -1732,6 +1765,7 @@ class ChatProvider extends ChangeNotifier {
             currentDeviceId: deviceId,
             recipientUserId: device.userId,
             candidateDeviceId: device.deviceId,
+            conversationId: device.userId == recipientUserId ? conversationId : null,
           );
         }
 
@@ -1744,8 +1778,15 @@ class ChatProvider extends ChangeNotifier {
           targetDevices: fanOutDevices,
         );
         _lastFanOutResults[conversationId] = fanOutResult;
-        // Mark base clientMessageId as sent so self-copies are deduplicated
         _processedIncomingIds.add(clientMessageId);
+        if (!fanOutResult.anySucceeded) {
+          final reason = fanOutResult.results
+              .map((result) => result.errorMessage)
+              .whereType<String>()
+              .where((message) => message.isNotEmpty)
+              .firstOrNull;
+          throw StateError(reason ?? 'Message was not delivered.');
+        }
       }
 
       await _reloadMessages(conversationId);
@@ -1753,9 +1794,98 @@ class ChatProvider extends ChangeNotifier {
       _lastMessagePreviews[conversationId] = plaintext;
       notifyListeners();
     } catch (e) {
+      await _keepUndeliveredCopy(
+        conversationId: conversationId,
+        plaintext: plaintext,
+        recipientUserId: recipientUserId,
+        recipientDeviceId: recipientDeviceId,
+        clientMessageId: clientMessageId,
+      );
       await _reloadMessages(conversationId);
       notifyListeners();
-      rethrow;
+      final reason = e is SecureChatUnavailableException ? e.message : _friendlySendError(e);
+      throw MessageNotDeliveredException(reason);
+    }
+  }
+
+  /// Leaves the typed text in the thread when encryption or delivery fails,
+  /// instead of clearing the composer and showing an empty chat.
+  Future<void> _keepUndeliveredCopy({
+    required String conversationId,
+    required String plaintext,
+    required String recipientUserId,
+    required String recipientDeviceId,
+    required String clientMessageId,
+  }) async {
+    final userId = _userId;
+    final deviceId = _deviceId;
+    if (userId == null || deviceId == null || plaintext.trim().isEmpty) return;
+    final existing = await _store.getConversationMessages(
+      userId: userId,
+      conversationId: conversationId,
+      loadBodies: false,
+    );
+    final alreadyStored = existing.any(
+      (message) =>
+          message.clientMessageId == clientMessageId ||
+          message.clientMessageId.startsWith('${clientMessageId}_'),
+    );
+    if (alreadyStored) return;
+    await _store.saveDirectMessage(
+      currentUserId: userId,
+      currentDeviceId: deviceId,
+      recipientUserId: recipientUserId,
+      recipientDeviceId: recipientDeviceId,
+      conversationId: conversationId,
+      clientMessageId: clientMessageId,
+      plaintext: plaintext,
+      transportState: MessageTransportState.failed,
+    );
+  }
+
+  String _friendlySendError(Object error) {
+    if (error is SecureChatUnavailableException) return error.message;
+    if (error is TransportNotConnectedException) {
+      return "Couldn't reach the chat server. This message stays in the chat and will send when the connection is back.";
+    }
+    if (error is TransportServerException) return error.message;
+    if (error is TransportException) return error.message;
+    final text = error.toString();
+    if (text.startsWith('StateError: ')) return text.substring('StateError: '.length);
+    return 'Message not sent. Please try again.';
+  }
+
+  Future<void> _retryFailedOutgoing() async {
+    final userId = _userId;
+    final deviceId = _deviceId;
+    final transport = _transport;
+    if (userId == null || deviceId == null || transport == null) return;
+    final convs = await _store.getConversations(userId: userId);
+    for (final conv in convs) {
+      if (conv.isGroup) continue;
+      final msgs = await _store.getConversationMessages(
+        userId: userId,
+        conversationId: conv.conversationId,
+        loadBodies: false,
+      );
+      for (final msg in msgs) {
+        if (msg.direction != MessageDirection.outgoing) continue;
+        if (msg.transportState != MessageTransportState.failed &&
+            msg.transportState != MessageTransportState.pending) {
+          continue;
+        }
+        if (_isPlaceholderDeviceId(msg.recipientDeviceId)) continue;
+        try {
+          await transport.retryFailedMessage(
+            currentUserId: userId,
+            currentDeviceId: deviceId,
+            localId: msg.localId,
+          );
+        } catch (_) {}
+      }
+      if (_messages.containsKey(conv.conversationId)) {
+        await _reloadMessages(conv.conversationId);
+      }
     }
   }
 
@@ -1908,13 +2038,15 @@ class ChatProvider extends ChangeNotifier {
   Future<void> _reloadMessages(String conversationId) async {
     final userId = _userId;
     if (userId == null) return;
+    final generation = (_messageLoadGeneration[conversationId] ?? 0) + 1;
+    _messageLoadGeneration[conversationId] = generation;
     try {
       final msgs = await _store.getConversationMessages(
         userId: userId,
         conversationId: conversationId,
         loadBodies: true,
       );
-      if (_userId != userId) return;
+      if (_userId != userId || _messageLoadGeneration[conversationId] != generation) return;
       _messages[conversationId] = msgs;
     } catch (_) {}
   }
@@ -1962,6 +2094,7 @@ class ChatProvider extends ChangeNotifier {
     _verificationInfoCache.clear();
     _lastFanOutResults.clear();
     _processedIncomingIds.clear();
+    _messageLoadGeneration.clear();
     _conversationsLoading = false;
     _conversationsError = null;
     notifyListeners();
@@ -2052,6 +2185,16 @@ class ChatProvider extends ChangeNotifier {
 /// [message] is written for the user.
 class SecureChatUnavailableException implements Exception {
   const SecureChatUnavailableException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// The text is already in the thread, but it did not reach the other person.
+class MessageNotDeliveredException implements Exception {
+  const MessageNotDeliveredException(this.message);
 
   final String message;
 

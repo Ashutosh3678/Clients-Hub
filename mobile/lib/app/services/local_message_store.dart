@@ -192,6 +192,44 @@ class LocalMessageStore {
     } catch (_) {}
 
     final prefs = await _getPrefs();
+    final existingLocalId = prefs.getString(_prefDedupKey(currentUserId, clientMessageId));
+    if (existingLocalId != null) {
+      final existing = await getMessageByLocalId(
+        userId: currentUserId,
+        localId: existingLocalId,
+        loadBody: false,
+      );
+      if (existing != null) {
+        await _secure.write(
+          key: _secBodyKey(currentUserId, existingLocalId),
+          value: resolvedBody,
+        );
+        final envJson = jsonEncode(envelope.toJson());
+        await _secure.write(
+          key: _secEnvKey(currentUserId, existingLocalId),
+          value: envJson,
+        );
+        final metaKey = _prefMsgMetaKey(currentUserId, existingLocalId);
+        final rawMeta = prefs.getString(metaKey);
+        if (rawMeta != null) {
+          final meta = jsonDecode(rawMeta) as Map<String, dynamic>;
+          meta['transportState'] = MessageTransportState.pending.name;
+          meta['recipientDeviceId'] = recipientDeviceId;
+          meta['olmMessageType'] = olmMessageType;
+          if (sessionId != null) meta['sessionId'] = sessionId;
+          await prefs.setString(metaKey, jsonEncode(meta));
+        }
+        return existing.copyWith(
+          body: resolvedBody,
+          ciphertextEnvelopeJson: envJson,
+          transportState: MessageTransportState.pending,
+          recipientDeviceId: recipientDeviceId,
+          olmMessageType: olmMessageType,
+          sessionId: sessionId ?? existing.sessionId,
+        );
+      }
+    }
+
     final localId = _generateLocalId(clientMessageId);
     final now = timestamp ?? DateTime.now().toUtc();
 
@@ -559,6 +597,50 @@ class LocalMessageStore {
   }
 
   // ── Conversation Management ────────────────────────────────────────────────
+
+  /// Moves every message from a locally invented conversation id onto the
+  /// server conversation id so both people open the same thread.
+  Future<void> reassignConversationMessages({
+    required String userId,
+    required String fromConversationId,
+    required String toConversationId,
+  }) async {
+    if (fromConversationId.isEmpty ||
+        toConversationId.isEmpty ||
+        fromConversationId == toConversationId) {
+      return;
+    }
+    final prefs = await _getPrefs();
+    final fromKey = _prefMsgIndexKey(userId, fromConversationId);
+    final msgIds = List<String>.from(prefs.getStringList(fromKey) ?? const []);
+    final toKey = _prefMsgIndexKey(userId, toConversationId);
+    final toIds = List<String>.from(prefs.getStringList(toKey) ?? const []);
+    for (final localId in msgIds) {
+      final metaKey = _prefMsgMetaKey(userId, localId);
+      final raw = prefs.getString(metaKey);
+      if (raw == null) continue;
+      try {
+        final meta = jsonDecode(raw) as Map<String, dynamic>;
+        meta['conversationId'] = toConversationId;
+        await prefs.setString(metaKey, jsonEncode(meta));
+      } catch (_) {
+        continue;
+      }
+      if (!toIds.contains(localId)) toIds.add(localId);
+    }
+    if (toIds.isNotEmpty) {
+      await prefs.setStringList(toKey, toIds);
+      await _trackKey(userId, toKey);
+    }
+    await prefs.remove(fromKey);
+
+    final convIndexKey = _prefConvIndexKey(userId);
+    final convIds = List<String>.from(prefs.getStringList(convIndexKey) ?? const []);
+    if (convIds.remove(fromConversationId)) {
+      await prefs.setStringList(convIndexKey, convIds);
+    }
+    await prefs.remove(_prefConvKey(userId, fromConversationId));
+  }
 
   /// Explicitly saves or updates a local conversation, preserving any existing
   /// friendly metadata like [remoteUsername].
@@ -1129,13 +1211,17 @@ class LocalMessageStore {
 
     final list = <LocalMessage>[];
     for (final id in msgIds) {
-      final msg = await getMessageByLocalId(
-        userId: userId,
-        localId: id,
-        loadBody: loadBodies,
-      );
-      if (msg != null) {
-        list.add(msg);
+      try {
+        final msg = await getMessageByLocalId(
+          userId: userId,
+          localId: id,
+          loadBody: loadBodies,
+        );
+        if (msg != null) {
+          list.add(msg);
+        }
+      } catch (_) {
+        // One corrupt record must not hide the rest of the thread.
       }
     }
 

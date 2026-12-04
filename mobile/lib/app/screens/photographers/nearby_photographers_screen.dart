@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../models/local_conversation.dart';
 import '../../models/photographer_profile.dart';
 import '../../models/studio_event.dart';
 import '../../providers/auth_provider.dart';
@@ -2840,10 +2841,21 @@ class _NearbyPhotographersScreenState extends State<NearbyPhotographersScreen> {
 
     chat.setUserDisplayName(photographer.id, displayName);
 
-    final conv = await chat.getOrCreateDirectConversation(
-      recipientUserId: photographer.id,
-      fallbackDisplayName: displayName,
-    );
+    final LocalConversation conv;
+    try {
+      conv = await chat.getOrCreateDirectConversation(
+        recipientUserId: photographer.id,
+        fallbackDisplayName: displayName,
+      );
+    } on SecureChatUnavailableException catch (e) {
+      if (context.mounted) AppSnackBar.error(context, e.message);
+      return;
+    } catch (_) {
+      if (context.mounted) {
+        AppSnackBar.error(context, "Couldn't start this chat. Please try again.");
+      }
+      return;
+    }
 
     if (!context.mounted) return;
 

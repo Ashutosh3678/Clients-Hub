@@ -311,7 +311,7 @@ class _ChatScreenState extends State<ChatScreen> {
         );
       } else {
         final clientMessageId =
-            'msg_${DateTime.now().millisecondsSinceEpoch}_${text.hashCode.toRadixString(16)}';
+            'msg_${DateTime.now().millisecondsSinceEpoch}_${text.hashCode.toUnsigned(32).toRadixString(16)}';
         await chat.sendMessage(
           conversationId: widget.conversation.conversationId,
           plaintext: text,
@@ -322,20 +322,21 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       _scrollToBottom();
     } catch (e) {
-      // Never fail silently: say why, and give the text back so the user can
-      // retry. (Failures after encryption are also shown as a failed bubble.)
+      // A failed send still stays in the thread. Only put the draft back when
+      // nothing was recorded (for example, secure chat is not set up yet).
       if (mounted) {
-        if (_inputController.text.isEmpty) {
+        final recorded = e is MessageNotDeliveredException;
+        if (!recorded && _inputController.text.isEmpty) {
           _inputController.text = text;
           _inputController.selection =
               TextSelection.collapsed(offset: text.length);
         }
-        AppSnackBar.error(
-          context,
-          e is SecureChatUnavailableException
-              ? e.message
-              : 'Message not sent. Please try again.',
-        );
+        final message = e is SecureChatUnavailableException
+            ? e.message
+            : e is MessageNotDeliveredException
+                ? e.message
+                : 'Message not sent. Please try again.';
+        AppSnackBar.error(context, message);
       }
     } finally {
       if (mounted) setState(() => _isSending = false);
