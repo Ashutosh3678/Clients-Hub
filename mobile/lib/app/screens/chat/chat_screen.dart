@@ -18,6 +18,7 @@ import '../../providers/chat_provider.dart';
 import '../../services/photographer_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/app_snackbar.dart';
+import '../../utils/image_compression.dart';
 import '../../utils/launcher_utils.dart';
 import 'conversation_list_screen.dart' show ChatInitialsAvatar;
 import 'report_message_sheet.dart';
@@ -162,19 +163,26 @@ class _ChatScreenState extends State<ChatScreen> {
       setState(() => _isPickingAttachment = true);
       final XFile? file = await _picker.pickImage(
         source: source,
-        maxWidth: 1920,
-        maxHeight: 1920,
-        imageQuality: 85,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 80,
       );
       if (file == null) return;
       if (!mounted) return;
 
-      final bytes = await file.readAsBytes();
+      final rawBytes = await file.readAsBytes();
+      final bytes = await compressImageToMaxBytes(
+        rawBytes,
+        maxBytes: 30 * 1024,
+      );
       if (!mounted) return;
 
       final chat = context.read<ChatProvider>();
-      final fileName = file.name.isNotEmpty ? file.name : 'photo_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final mimeType = file.mimeType ?? 'image/jpeg';
+      final baseName = file.name.isNotEmpty
+          ? file.name.replaceAll(RegExp(r'\.[^.]+$'), '')
+          : 'photo_${DateTime.now().millisecondsSinceEpoch}';
+      final fileName = '$baseName.jpg';
+      const mimeType = 'image/jpeg';
 
       setState(() => _isSending = true);
       await chat.sendAttachment(

@@ -70,13 +70,25 @@ class EncryptedLocationService {
       throw const LocationPermissionPermanentlyDeniedException();
     }
 
-    // 3. Acquire current location
-    final position = await Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        timeLimit: Duration(seconds: 15),
-      ),
-    );
+    // 3. Acquire current location (balanced accuracy resolves fast indoors;
+    //    fall back to last known or low accuracy if GPS fix times out).
+    Position? position;
+    try {
+      position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+    } catch (_) {
+      position = await Geolocator.getLastKnownPosition();
+      position ??= await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.low,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+    }
 
     // 4. Validate coordinates
     if (position.latitude < -90.0 ||

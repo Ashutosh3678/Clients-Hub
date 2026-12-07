@@ -247,8 +247,11 @@ class EncryptedMediaService {
         ),
       );
 
-      final streamedResponse = await client.send(request);
-      final response = await http.Response.fromStream(streamedResponse);
+      final streamedResponse = await client
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      final response = await http.Response.fromStream(streamedResponse)
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode >= 200 && response.statusCode < 300) {
         final body = jsonDecode(response.body) as Map<String, dynamic>;
@@ -293,10 +296,12 @@ class EncryptedMediaService {
 
     Uint8List ciphertextBytes;
     try {
-      final response = await client.get(
-        uri,
-        headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
-      );
+      final response = await client
+          .get(
+            uri,
+            headers: token.isNotEmpty ? {'Authorization': 'Bearer $token'} : null,
+          )
+          .timeout(const Duration(seconds: 30));
       if (response.statusCode >= 200 && response.statusCode < 300) {
         ciphertextBytes = response.bodyBytes;
       } else {
@@ -326,6 +331,23 @@ class EncryptedMediaService {
     await file.writeAsBytes(decryptedBytes, flush: true);
 
     return file.path;
+  }
+
+  /// Saves [bytes] into the local media cache so the sender can preview immediately.
+  Future<String?> saveLocalPreviewBytes(Uint8List bytes, String fileName) async {
+    try {
+      final targetDir = await _getCacheDirectory();
+      final cleanFileName = fileName.replaceAll(
+        RegExp(r'[^a-zA-Z0-9._-]'),
+        '_',
+      );
+      final uniqueName = '${DateTime.now().millisecondsSinceEpoch}_$cleanFileName';
+      final file = File('${targetDir.path}${Platform.pathSeparator}$uniqueName');
+      await file.writeAsBytes(bytes, flush: true);
+      return file.path;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<Directory> _getCacheDirectory() async {

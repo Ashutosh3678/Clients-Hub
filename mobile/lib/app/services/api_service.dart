@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 
 import 'package:http_parser/http_parser.dart';
 
+import '../utils/image_compression.dart';
 import 'api_config.dart';
 
 class ApiException implements Exception {
@@ -195,15 +197,32 @@ class ApiService {
       if (token != null && token.isNotEmpty) {
         request.headers['Authorization'] = 'Bearer $token';
       }
-      final resolvedContentType =
-          contentType ?? _resolveImageMediaType(filename, bytes);
-      final resolvedFilename =
+      var uploadBytes = bytes;
+      var resolvedContentType =
+          contentType ?? _resolveImageMediaType(filename, uploadBytes);
+      var resolvedFilename =
           _sanitizeFilename(filename, resolvedContentType);
+
+      if (resolvedContentType.type == 'image' &&
+          uploadBytes.length > 30 * 1024) {
+        final compressed = await compressImageToMaxBytes(
+          Uint8List.fromList(uploadBytes),
+          maxBytes: 30 * 1024,
+        );
+        if (compressed.length < uploadBytes.length) {
+          uploadBytes = compressed;
+          resolvedContentType = MediaType('image', 'jpeg');
+          resolvedFilename = _sanitizeFilename(
+            resolvedFilename.replaceAll(RegExp(r'\.[^.]+$'), '.jpg'),
+            resolvedContentType,
+          );
+        }
+      }
 
       request.files.add(
         http.MultipartFile.fromBytes(
           fieldName,
-          bytes,
+          uploadBytes,
           filename: resolvedFilename,
           contentType: resolvedContentType,
         ),

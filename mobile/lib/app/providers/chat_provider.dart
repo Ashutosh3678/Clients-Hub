@@ -1215,11 +1215,16 @@ class ChatProvider extends ChangeNotifier {
     final deviceId = _deviceId;
     if (userId == null || deviceId == null) return;
 
-    // 1. Encrypt file locally using AES-GCM-256
+    // 1. Save a local preview copy for the sender and encrypt bytes using AES-GCM-256
+    final localPreviewPath = await _mediaService.saveLocalPreviewBytes(
+      bytes,
+      fileName,
+    );
     final package = await _mediaService.encryptFileBytes(
       plaintextBytes: bytes,
       fileName: fileName,
       mimeType: mimeType,
+      localSourcePath: localPreviewPath,
     );
 
     // 2. Upload ciphertext bytes to blind storage
@@ -1274,7 +1279,7 @@ class ChatProvider extends ChangeNotifier {
     try {
       final localPath = await _mediaService.downloadAndDecrypt(
         attachment: attachment,
-        token: token ?? '',
+        token: token ?? _token ?? '',
       );
 
       final updatedAttachment = attachment.copyWith(
@@ -2035,6 +2040,20 @@ class ChatProvider extends ChangeNotifier {
 
     // Phase 4N: Fire privacy-preserving local notification without plaintext.
     _showPrivacyPreservingNotification(msg);
+
+    // Auto-download incoming image attachments from Cloudinary/storage so the
+    // recipient sees the photo immediately without needing to tap first.
+    final latestMsg = (_messages[convId] ?? const [])
+        .where((m) => m.clientMessageId == msg.clientMessageId)
+        .firstOrNull;
+    if (latestMsg?.attachment != null &&
+        latestMsg!.attachment!.isImage &&
+        (latestMsg.attachment!.localPath == null ||
+            latestMsg.attachment!.localPath!.isEmpty)) {
+      unawaited(
+        downloadAndDecryptAttachment(convId, latestMsg).catchError((_) => null),
+      );
+    }
 
     notifyListeners();
   }
