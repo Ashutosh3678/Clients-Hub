@@ -465,8 +465,76 @@ class _ConversationListScreenState extends State<ConversationListScreen>
                 ),
               );
             },
+            onLongPress: () => _showConversationActions(context, conv, chat),
           );
         },
+      ),
+    );
+  }
+
+  void _showConversationActions(
+    BuildContext context,
+    LocalConversation conv,
+    ChatProvider chat,
+  ) {
+    final isDark = context.isDark;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: isDark ? AppColors.glassCardDark : AppColors.lightCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(
+                  Icons.cleaning_services_outlined,
+                  color: Color(0xFFF59E0B),
+                ),
+                title: Text(
+                  'Clear chat',
+                  style: GoogleFonts.outfit(
+                    color: ctx.textMain,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  'Remove messages from this device only',
+                  style: GoogleFonts.outfit(fontSize: 12, color: ctx.textMuted),
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await chat.clearChat(conv.conversationId);
+                },
+              ),
+              ListTile(
+                leading: const Icon(
+                  Icons.delete_outline_rounded,
+                  color: Color(0xFFEF4444),
+                ),
+                title: Text(
+                  'Delete chat',
+                  style: GoogleFonts.outfit(
+                    color: const Color(0xFFEF4444),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  'Remove this conversation and its messages',
+                  style: GoogleFonts.outfit(fontSize: 12, color: ctx.textMuted),
+                ),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  await chat.deleteConversation(conv.conversationId);
+                },
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -479,6 +547,7 @@ class _ConversationTile extends StatelessWidget {
     required this.conversation,
     required this.isDark,
     required this.onTap,
+    this.onLongPress,
     this.preview,
     this.unreadCount = 0,
   });
@@ -488,6 +557,7 @@ class _ConversationTile extends StatelessWidget {
   final int unreadCount;
   final bool isDark;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -517,6 +587,7 @@ class _ConversationTile extends StatelessWidget {
 
     return GestureDetector(
       onTap: onTap,
+      onLongPress: onLongPress,
       behavior: HitTestBehavior.opaque,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),

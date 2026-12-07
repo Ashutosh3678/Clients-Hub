@@ -12,6 +12,7 @@ class EncryptedNotificationPayload {
   const EncryptedNotificationPayload({
     required this.conversationId,
     required this.senderUserId,
+    this.senderDisplayName,
     this.groupName,
     this.isGroup = false,
     this.clientMessageId,
@@ -19,6 +20,7 @@ class EncryptedNotificationPayload {
 
   final String conversationId;
   final String senderUserId;
+  final String? senderDisplayName;
   final String? groupName;
   final bool isGroup;
   final String? clientMessageId;
@@ -26,6 +28,7 @@ class EncryptedNotificationPayload {
   Map<String, dynamic> toJson() => {
         'conversationId': conversationId,
         'senderUserId': senderUserId,
+        if (senderDisplayName != null) 'senderDisplayName': senderDisplayName,
         if (groupName != null) 'groupName': groupName,
         'isGroup': isGroup,
         if (clientMessageId != null) 'clientMessageId': clientMessageId,
@@ -35,6 +38,7 @@ class EncryptedNotificationPayload {
     return EncryptedNotificationPayload(
       conversationId: json['conversationId'] as String? ?? '',
       senderUserId: json['senderUserId'] as String? ?? '',
+      senderDisplayName: json['senderDisplayName'] as String?,
       groupName: json['groupName'] as String?,
       isGroup: json['isGroup'] as bool? ?? false,
       clientMessageId: json['clientMessageId'] as String?,
@@ -154,24 +158,39 @@ class EncryptedNotificationService {
     return true;
   }
 
-  /// Displays a privacy-preserving notification.
+  static final RegExp _rawIdPattern = RegExp(r'^[a-fA-F0-9]{24}$');
+
+  String _resolveTitle(EncryptedNotificationPayload payload) {
+    if (payload.isGroup) {
+      return payload.groupName?.isNotEmpty == true
+          ? payload.groupName!
+          : 'Group Message';
+    }
+    final display = payload.senderDisplayName?.trim() ?? '';
+    if (display.isNotEmpty && !_rawIdPattern.hasMatch(display)) {
+      return display;
+    }
+    final raw = payload.senderUserId.trim();
+    if (raw.isNotEmpty && !_rawIdPattern.hasMatch(raw)) {
+      return raw;
+    }
+    return 'Clients Hub';
+  }
+
+  /// Displays a privacy-preserving notification without technical jargon or raw IDs.
   ///
   /// CRITICAL PRIVACY INVARIANT:
   /// - [title] displays only the sender name or group title.
-  /// - [body] is ALWAYS a generic string ("New encrypted message"), NEVER the decrypted plaintext.
+  /// - [body] is ALWAYS a generic string ("New message"), NEVER the decrypted plaintext.
   Future<void> showMessageNotification({
     required EncryptedNotificationPayload payload,
   }) async {
     final int id = payload.conversationId.hashCode.abs() % 100000;
 
-    final String title = payload.isGroup
-        ? (payload.groupName?.isNotEmpty == true
-            ? payload.groupName!
-            : 'Group Message')
-        : payload.senderUserId;
+    final String title = _resolveTitle(payload);
 
-    // Generic privacy-preserving body text
-    const String body = 'New encrypted message';
+    // Generic privacy-preserving body text (user-friendly, no crypto jargon)
+    const String body = 'New message';
 
     try {
       await _plugin.show(

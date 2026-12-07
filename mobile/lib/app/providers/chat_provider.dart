@@ -708,6 +708,21 @@ class ChatProvider extends ChangeNotifier {
               ? DateTime.tryParse(lastMessageAtStr)
               : null;
 
+          // Respect user's explicit Delete Chat if no newer message has arrived since.
+          final existingLocal = _conversations
+              .where((c) => c.conversationId == convId)
+              .firstOrNull;
+          if (existingLocal == null) {
+            final clearedAt = await _store.getConversationClearedAt(
+              userId: userId,
+              conversationId: convId,
+            );
+            if (clearedAt != null &&
+                (lastMessageAt == null || !lastMessageAt.toUtc().isAfter(clearedAt))) {
+              continue;
+            }
+          }
+
           final localConv = LocalConversation(
             conversationId: convId,
             currentUserId: userId,
@@ -1956,13 +1971,23 @@ class ChatProvider extends ChangeNotifier {
       (c) => c.conversationId == convId,
     );
     if (convIndex == -1) {
+      var senderName = getDisplayName(msg.senderUserId);
+      if (senderName == null || senderName.isEmpty) {
+        final resolved = await resolveUserDisplayName(
+          msg.senderUserId,
+          token: _token,
+        );
+        if (resolved != msg.senderUserId && resolved.isNotEmpty) {
+          senderName = resolved;
+        }
+      }
       final newConv = LocalConversation(
         conversationId: convId,
         currentUserId: userId,
         currentDeviceId: _deviceId ?? '${userId}_d1',
         remoteUserId: msg.senderUserId,
         remoteDeviceId: msg.senderDeviceId,
-        remoteUsername: getDisplayName(msg.senderUserId) ?? 'Photographer',
+        remoteUsername: senderName ?? 'Photographer',
         lastMessageAt: DateTime.now().toUtc(),
         lastMessagePreview: msg.plaintext,
         createdAt: DateTime.now().toUtc(),
@@ -2014,7 +2039,9 @@ class ChatProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _showPrivacyPreservingNotification(ReceivedEncryptedMessage msg) {
+  Future<void> _showPrivacyPreservingNotification(
+    ReceivedEncryptedMessage msg,
+  ) async {
     try {
       // Look up isGroup from the in-memory conversation list to avoid carrying
       // it on ReceivedEncryptedMessage (which has no such field).
@@ -2023,10 +2050,35 @@ class ChatProvider extends ChangeNotifier {
           .firstOrNull;
       final isGroup = conv?.isGroup ?? false;
 
-      _notificationService.showMessageNotification(
+      String? senderName;
+      if (!isGroup) {
+        final convName = conv?.remoteUsername?.trim() ?? '';
+        final rawIdPattern = RegExp(r'^[a-fA-F0-9]{24}$');
+        if (convName.isNotEmpty &&
+            convName != 'Photographer' &&
+            convName != 'User' &&
+            !rawIdPattern.hasMatch(convName)) {
+          senderName = convName;
+        } else {
+          senderName = getDisplayName(msg.senderUserId);
+          if (senderName == null || senderName.isEmpty) {
+            final resolved = await resolveUserDisplayName(
+              msg.senderUserId,
+              token: _token,
+            );
+            if (resolved != msg.senderUserId && resolved.isNotEmpty) {
+              senderName = resolved;
+            }
+          }
+        }
+      }
+
+      await _notificationService.showMessageNotification(
         payload: EncryptedNotificationPayload(
           conversationId: msg.conversationId,
           senderUserId: msg.senderUserId,
+          senderDisplayName: senderName,
+          groupName: conv?.groupName,
           isGroup: isGroup,
           clientMessageId: msg.clientMessageId,
         ),
@@ -2068,6 +2120,39 @@ class ChatProvider extends ChangeNotifier {
       _notificationService.cancelForConversation(conversationId);
       notifyListeners();
     }
+  }
+
+  /// Clears all messages in [conversationId] on this device (WhatsApp-style).
+  /// Keeps the conversation entry so future messages still arrive cleanly.
+  Future<void> clearChat(String conversationId) async {
+    final userId = _userId;
+    if (userId == null) return;
+    await _store.clearConversationMessages(
+      userId: userId,
+      conversationId: conversationId,
+    );
+    _messages[conversationId] = [];
+    _lastMessagePreviews.remove(conversationId);
+    _unreadCounts[conversationId] = 0;
+    _notificationService.cancelForConversation(conversationId);
+    await _reloadConversationList();
+    notifyListeners();
+  }
+
+  /// Deletes [conversationId] and its local message history from this device.
+  Future<void> deleteConversation(String conversationId) async {
+    final userId = _userId;
+    if (userId == null) return;
+    await _store.deleteConversation(
+      userId: userId,
+      conversationId: conversationId,
+    );
+    _messages.remove(conversationId);
+    _lastMessagePreviews.remove(conversationId);
+    _unreadCounts.remove(conversationId);
+    _notificationService.cancelForConversation(conversationId);
+    await _reloadConversationList();
+    notifyListeners();
   }
 
   /// Clears all state on explicit logout.

@@ -13,6 +13,7 @@
         <!-- Android emulator host alias -->
         <domain includeSubdomains="true">10.0.2.2</domain>
         <!-- Common LAN ranges for local dev (harmless in production — no server exists there) -->
+        <domain includeSubdomains="true">192.168.0.5</domain>
         <domain includeSubdomains="true">192.168.0.6</domain>
         <domain includeSubdomains="true">192.168.1.9</domain>
     </domain-config>

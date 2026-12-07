@@ -105,6 +105,9 @@ class LocalMessageStore {
   String _prefTrackedKeysKey(String userId) =>
       'msg_keys_tracked_${userId.length}:$userId';
 
+  String _prefClearedAtKey(String userId, String convId) =>
+      'conv_cleared_at_${userId.length}:$userId|${convId.length}:$convId';
+
   String _generateLocalId(String clientMessageId) {
     final timestamp = DateTime.now().millisecondsSinceEpoch;
     final rand = Random().nextInt(0xFFFFFF).toRadixString(16).padLeft(6, '0');
@@ -1405,6 +1408,74 @@ class LocalMessageStore {
     final meta = jsonDecode(rawMeta) as Map<String, dynamic>;
     meta['reactions'] = reactions;
     await prefs.setString(metaKey, jsonEncode(meta));
+  }
+
+  /// Returns the timestamp when the user last cleared or deleted [conversationId], if any.
+  Future<DateTime?> getConversationClearedAt({
+    required String userId,
+    required String conversationId,
+  }) async {
+    final prefs = await _getPrefs();
+    final raw = prefs.getString(_prefClearedAtKey(userId, conversationId));
+    if (raw == null) return null;
+    return DateTime.tryParse(raw)?.toUtc();
+  }
+
+  /// Clears all messages from [conversationId] on this device while keeping the
+  /// conversation thread intact (WhatsApp-style "Clear chat").
+  Future<void> clearConversationMessages({
+    required String userId,
+    required String conversationId,
+  }) async {
+    final prefs = await _getPrefs();
+    final msgIndexKey = _prefMsgIndexKey(userId, conversationId);
+    final msgIds = prefs.getStringList(msgIndexKey) ?? [];
+
+    for (final localId in msgIds) {
+      await prefs.remove(_prefMsgMetaKey(userId, localId));
+      await _secure.delete(key: _secBodyKey(userId, localId));
+      await _secure.delete(key: _secEnvKey(userId, localId));
+    }
+    await prefs.remove(msgIndexKey);
+
+    final convKey = _prefConvKey(userId, conversationId);
+    final rawConv = prefs.getString(convKey);
+    if (rawConv != null) {
+      try {
+        final existing = LocalConversation.fromJson(
+          jsonDecode(rawConv) as Map<String, dynamic>,
+        );
+        final updated = existing.copyWith(
+          lastMessagePreview: '',
+          updatedAt: DateTime.now().toUtc(),
+        );
+        await prefs.setString(convKey, jsonEncode(updated.toJson()));
+      } catch (_) {}
+    }
+
+    final clearedKey = _prefClearedAtKey(userId, conversationId);
+    await prefs.setString(clearedKey, DateTime.now().toUtc().toIso8601String());
+    await _trackKey(userId, clearedKey);
+  }
+
+  /// Deletes a conversation and all its local messages from this device
+  /// (WhatsApp-style "Delete chat").
+  Future<void> deleteConversation({
+    required String userId,
+    required String conversationId,
+  }) async {
+    await clearConversationMessages(
+      userId: userId,
+      conversationId: conversationId,
+    );
+    final prefs = await _getPrefs();
+    final convIndexKey = _prefConvIndexKey(userId);
+    final convIds = prefs.getStringList(convIndexKey) ?? [];
+    if (convIds.contains(conversationId)) {
+      convIds.remove(conversationId);
+      await prefs.setStringList(convIndexKey, convIds);
+    }
+    await prefs.remove(_prefConvKey(userId, conversationId));
   }
 
   // ── Account Isolation & Cleanup ────────────────────────────────────────────

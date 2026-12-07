@@ -742,13 +742,108 @@ class _ChatAppBar extends StatelessWidget implements PreferredSizeWidget {
                   ),
                 ),
               ),
-              IconButton(
+              PopupMenuButton<String>(
                 icon: Icon(
-                  Icons.info_outline_rounded,
+                  Icons.more_vert_rounded,
                   color: context.textMuted,
                   size: 22,
                 ),
-                onPressed: onProfileTap,
+                tooltip: 'Chat options',
+                color: context.isDark ? AppColors.glassCardDark : AppColors.lightCard,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                onSelected: (value) async {
+                  if (value == 'info') {
+                    onProfileTap();
+                  } else if (value == 'clear') {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        backgroundColor: ctx.isDark
+                            ? AppColors.glassCardDark
+                            : AppColors.lightCard,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                        title: Text(
+                          'Clear this chat?',
+                          style: GoogleFonts.outfit(
+                            fontWeight: FontWeight.w700,
+                            color: ctx.textMain,
+                          ),
+                        ),
+                        content: Text(
+                          'Messages will be cleared from this device. Previous chats remain preserved until you clear them.',
+                          style: GoogleFonts.outfit(color: ctx.textMuted),
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, false),
+                            child: Text(
+                              'Cancel',
+                              style: GoogleFonts.outfit(color: ctx.textMuted),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx, true),
+                            child: Text(
+                              'Clear chat',
+                              style: GoogleFonts.outfit(
+                                color: const Color(0xFFEF4444),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed == true && context.mounted) {
+                      await context.read<ChatProvider>().clearChat(
+                        conversation.conversationId,
+                      );
+                    }
+                  }
+                },
+                itemBuilder: (ctx) => [
+                  PopupMenuItem(
+                    value: 'info',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.info_outline_rounded,
+                          size: 18,
+                          color: ctx.textMain,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          conversation.isGroup ? 'Group info' : 'View contact',
+                          style: GoogleFonts.outfit(color: ctx.textMain),
+                        ),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'clear',
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.cleaning_services_outlined,
+                          size: 18,
+                          color: Color(0xFFEF4444),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          'Clear chat',
+                          style: GoogleFonts.outfit(
+                            color: const Color(0xFFEF4444),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
