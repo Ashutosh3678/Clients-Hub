@@ -165,10 +165,15 @@ class LocalMessageStore {
     EncryptedLocation? resolvedLocation = location;
     QuotedMessageReference? resolvedReplyTo = replyTo;
     String resolvedBody = plaintext;
+    var isControlMessage = false;
     try {
       final trimmed = plaintext.trim();
       if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
         final parsed = jsonDecode(trimmed) as Map<String, dynamic>;
+        final type = parsed['type'] as String?;
+        if (type == 'edit' || type == 'delete' || type == 'reaction') {
+          isControlMessage = true;
+        }
         if (parsed['replyTo'] is Map<String, dynamic>) {
           resolvedReplyTo = QuotedMessageReference.fromJson(
             parsed['replyTo'] as Map<String, dynamic>,
@@ -277,13 +282,15 @@ class LocalMessageStore {
     await prefs.setString(dedupKey, localId);
     await _trackKey(currentUserId, dedupKey);
 
-    // 5. Append to conversation message index
-    final msgIndexKey = _prefMsgIndexKey(currentUserId, conversationId);
-    final msgIds = prefs.getStringList(msgIndexKey) ?? [];
-    if (!msgIds.contains(localId)) {
-      msgIds.add(localId);
-      await prefs.setStringList(msgIndexKey, msgIds);
-      await _trackKey(currentUserId, msgIndexKey);
+    // 5. Append to conversation message index (skip internal control payloads)
+    if (!isControlMessage) {
+      final msgIndexKey = _prefMsgIndexKey(currentUserId, conversationId);
+      final msgIds = prefs.getStringList(msgIndexKey) ?? [];
+      if (!msgIds.contains(localId)) {
+        msgIds.add(localId);
+        await prefs.setStringList(msgIndexKey, msgIds);
+        await _trackKey(currentUserId, msgIndexKey);
+      }
     }
 
     // 6. Update or create LocalConversation record
@@ -891,10 +898,15 @@ class LocalMessageStore {
     EncryptedLocation? resolvedLocation = location;
     QuotedMessageReference? resolvedReplyTo = replyTo;
     String resolvedBody = plaintext;
+    var isControlMessage = false;
     try {
       final trimmed = plaintext.trim();
       if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
         final parsed = jsonDecode(trimmed) as Map<String, dynamic>;
+        final type = parsed['type'] as String?;
+        if (type == 'edit' || type == 'delete' || type == 'reaction') {
+          isControlMessage = true;
+        }
         if (parsed['replyTo'] is Map<String, dynamic>) {
           resolvedReplyTo = QuotedMessageReference.fromJson(
             parsed['replyTo'] as Map<String, dynamic>,
@@ -960,13 +972,15 @@ class LocalMessageStore {
     await prefs.setString(metaKey, jsonEncode(message.toMetaJson()));
     await _trackKey(currentUserId, metaKey);
 
-    // 4. Update message index for conversation
-    final msgIndexKey = _prefMsgIndexKey(currentUserId, groupId);
-    final msgIds = prefs.getStringList(msgIndexKey) ?? [];
-    if (!msgIds.contains(localId)) {
-      msgIds.add(localId);
-      await prefs.setStringList(msgIndexKey, msgIds);
-      await _trackKey(currentUserId, msgIndexKey);
+    // 4. Update message index for conversation (skip internal control payloads)
+    if (!isControlMessage) {
+      final msgIndexKey = _prefMsgIndexKey(currentUserId, groupId);
+      final msgIds = prefs.getStringList(msgIndexKey) ?? [];
+      if (!msgIds.contains(localId)) {
+        msgIds.add(localId);
+        await prefs.setStringList(msgIndexKey, msgIds);
+        await _trackKey(currentUserId, msgIndexKey);
+      }
     }
 
     // 5. Update deduplication index
@@ -1250,7 +1264,13 @@ class LocalMessageStore {
           loadBody: loadBodies,
         );
         if (msg != null) {
-          list.add(msg);
+          final trimmedBody = msg.body.trim();
+          final isLegacyControl = trimmedBody.startsWith('{"type":"delete"') ||
+              trimmedBody.startsWith('{"type":"edit"') ||
+              trimmedBody.startsWith('{"type":"reaction"');
+          if (!isLegacyControl) {
+            list.add(msg);
+          }
         }
       } catch (_) {
         // One corrupt record must not hide the rest of the thread.

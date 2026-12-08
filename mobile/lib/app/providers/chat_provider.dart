@@ -1240,8 +1240,9 @@ class ChatProvider extends ChangeNotifier {
     );
 
     // 3. Encode inner structured payload (caption + attachment metadata)
+    final defaultBody = uploadedAttachment.isImage ? '📷 Photo' : '📎 Attachment';
     final payloadJson = jsonEncode({
-      'body': caption ?? fileName,
+      'body': caption ?? defaultBody,
       'attachment': uploadedAttachment.toJson(),
     });
 
@@ -1813,7 +1814,13 @@ class ChatProvider extends ChangeNotifier {
 
       await _reloadMessages(conversationId);
       await _reloadConversationList();
-      _lastMessagePreviews[conversationId] = plaintext;
+      final trimmed = plaintext.trim();
+      final isControl = trimmed.startsWith('{"type":"delete"') ||
+          trimmed.startsWith('{"type":"edit"') ||
+          trimmed.startsWith('{"type":"reaction"');
+      if (!isControl) {
+        _lastMessagePreviews[conversationId] = plaintext;
+      }
       notifyListeners();
     } catch (e) {
       await _keepUndeliveredCopy(

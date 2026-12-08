@@ -1003,6 +1003,8 @@ class _OutgoingBubble extends StatelessWidget {
                     if (message.body.isNotEmpty &&
                         message.body != '📷 Photo' &&
                         message.body != '📎 Attachment' &&
+                        !(message.attachment?.isImage == true &&
+                            message.body == message.attachment?.fileName) &&
                         message.location == null)
                       Text(
                         message.body,
@@ -1201,6 +1203,8 @@ class _IncomingBubble extends StatelessWidget {
                     if (message.body.isNotEmpty &&
                         message.body != '📷 Photo' &&
                         message.body != '📎 Attachment' &&
+                        !(message.attachment?.isImage == true &&
+                            message.body == message.attachment?.fileName) &&
                         message.location == null)
                       Text(
                         message.body,
@@ -1504,6 +1508,35 @@ class _EncryptedAttachmentWidget extends StatelessWidget {
   final bool isDark;
   final VoidCallback onTap;
 
+  void _openFullScreenImage(BuildContext context, String filePath) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (ctx) => Scaffold(
+          backgroundColor: Colors.black,
+          appBar: AppBar(
+            backgroundColor: Colors.black,
+            foregroundColor: Colors.white,
+            elevation: 0,
+            leading: IconButton(
+              icon: const Icon(Icons.close_rounded, color: Colors.white),
+              onPressed: () => Navigator.of(ctx).pop(),
+            ),
+          ),
+          body: Center(
+            child: InteractiveViewer(
+              minScale: 0.8,
+              maxScale: 4.5,
+              child: Image.file(
+                File(filePath),
+                fit: BoxFit.contain,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final hasLocal = attachment.localPath != null &&
@@ -1515,32 +1548,16 @@ class _EncryptedAttachmentWidget extends StatelessWidget {
 
     // Render image preview if local file exists and is an image.
     if (hasLocal && attachment.isImage) {
-      return ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Stack(
-          children: [
-            Image.file(
-              File(attachment.localPath!),
-              width: double.infinity,
-              height: 180,
-              fit: BoxFit.cover,
-            ),
-            Positioned(
-              top: 8,
-              left: 8,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.black54,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  attachment.formattedSize,
-                  style: const TextStyle(fontSize: 10, color: Colors.white),
-                ),
-              ),
-            ),
-          ],
+      return GestureDetector(
+        onTap: () => _openFullScreenImage(context, attachment.localPath!),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Image.file(
+            File(attachment.localPath!),
+            width: double.infinity,
+            height: 180,
+            fit: BoxFit.cover,
+          ),
         ),
       );
     }
