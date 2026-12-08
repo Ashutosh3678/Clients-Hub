@@ -32,6 +32,8 @@ const {
   submitReport,
   registerPushToken,
   unregisterPushToken,
+  searchPlaces,
+  reverseGeocode,
 } = require('../controllers/chatSupportController');
 
 const router = express.Router();
@@ -44,7 +46,7 @@ const mediaUpload = multer({
       fs.mkdirSync(dir, { recursive: true });
       cb(null, dir);
     },
-    filename: (_req, _file, cb) => cb(null, `chat-${Date.now()}-${randomBytes(12).toString('hex')}.bin`),
+    filename: (_req, _file, cb) => cb(null, `chat-${Date.now()}-${randomBytes(12).toString('hex')}.dat`),
   }),
   limits: { fileSize: 25 * 1024 * 1024, files: 1 },
 }).single('ciphertext');
@@ -125,5 +127,9 @@ router.post('/reports/submit', reportRateLimit, submitReport);
 // Push token lifecycle
 router.post('/notifications/register-token', registerPushToken);
 router.post('/notifications/unregister-token', unregisterPushToken);
+
+// Google Maps Places & Reverse Geocoding for chat location sharing
+router.get('/places/search', searchPlaces);
+router.get('/places/reverse', reverseGeocode);
 
 module.exports = router;

@@ -1,8 +1,26 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../models/encrypted_location.dart';
+import 'api_config.dart';
+
+class ChatPlaceSuggestion {
+  const ChatPlaceSuggestion({
+    required this.name,
+    required this.address,
+    required this.latitude,
+    required this.longitude,
+  });
+
+  final String name;
+  final String address;
+  final double latitude;
+  final double longitude;
+}
 
 /// Exceptions for location operations.
 class LocationPermissionDeniedException implements Exception {
@@ -105,6 +123,81 @@ class EncryptedLocationService {
       label: label,
       accuracy: position.accuracy,
     );
+  }
+
+  Future<bool> openLocationSettings() => Geolocator.openLocationSettings();
+
+  Future<bool> openAppSettings() => Geolocator.openAppSettings();
+
+  /// Searches places using the backend Google Maps Places API proxy.
+  Future<List<ChatPlaceSuggestion>> searchPlaces(
+    String query, {
+    required String token,
+    double? latitude,
+    double? longitude,
+  }) async {
+    final clean = query.trim();
+    if (clean.length < 2) return [];
+    final params = <String, String>{'q': clean};
+    if (latitude != null && longitude != null) {
+      params['lat'] = latitude.toString();
+      params['lng'] = longitude.toString();
+    }
+    final uri = Uri.parse('${ApiConfig.baseUrl}/chat/places/search')
+        .replace(queryParameters: params);
+    final res = await http
+        .get(
+          uri,
+          headers: {
+            if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+          },
+        )
+        .timeout(const Duration(seconds: 8));
+    if (res.statusCode != 200) return [];
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    final list = body['places'] as List<dynamic>? ?? [];
+    return list
+        .whereType<Map<String, dynamic>>()
+        .map(
+          (item) => ChatPlaceSuggestion(
+            name: item['name'] as String? ?? 'Location',
+            address: item['address'] as String? ?? '',
+            latitude: (item['latitude'] as num?)?.toDouble() ?? 0,
+            longitude: (item['longitude'] as num?)?.toDouble() ?? 0,
+          ),
+        )
+        .where((p) => p.latitude != 0 && p.longitude != 0)
+        .toList();
+  }
+
+  /// Resolves coordinates to a readable street/area address via Google Maps Geocoding API.
+  Future<String?> reverseGeocode(
+    double latitude,
+    double longitude, {
+    required String token,
+  }) async {
+    try {
+      final uri = Uri.parse('${ApiConfig.baseUrl}/chat/places/reverse').replace(
+        queryParameters: {
+          'lat': latitude.toString(),
+          'lng': longitude.toString(),
+        },
+      );
+      final res = await http
+          .get(
+            uri,
+            headers: {
+              if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final body = jsonDecode(res.body) as Map<String, dynamic>;
+        final addr = body['address'] as String?;
+        if (addr != null && addr.trim().isNotEmpty) return addr.trim();
+      }
+    } catch (_) {}
+    return null;
   }
 
   /// Opens the shared location in the user's default map app (Apple Maps / Google Maps),

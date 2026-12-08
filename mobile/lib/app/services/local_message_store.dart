@@ -694,6 +694,33 @@ class LocalMessageStore {
     final localId = _generateLocalId(clientMessageId);
     final now = timestamp ?? DateTime.now().toUtc();
 
+    EncryptedAttachment? resolvedAttachment;
+    EncryptedLocation? resolvedLocation;
+    String resolvedBody = plaintext;
+    try {
+      final trimmed = plaintext.trim();
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        final parsed = jsonDecode(trimmed) as Map<String, dynamic>;
+        if (parsed['attachment'] is Map<String, dynamic>) {
+          resolvedAttachment = EncryptedAttachment.fromJson(
+            parsed['attachment'] as Map<String, dynamic>,
+          );
+          if (parsed['body'] is String) {
+            resolvedBody = parsed['body'] as String;
+          }
+        } else if (parsed['location'] is Map<String, dynamic>) {
+          resolvedLocation = EncryptedLocation.fromJson(
+            parsed['location'] as Map<String, dynamic>,
+          );
+          if (parsed['body'] is String) {
+            resolvedBody = parsed['body'] as String;
+          }
+        } else if (parsed['body'] is String) {
+          resolvedBody = parsed['body'] as String;
+        }
+      }
+    } catch (_) {}
+
     final message = LocalMessage(
       localId: localId,
       clientMessageId: clientMessageId,
@@ -702,16 +729,18 @@ class LocalMessageStore {
       senderDeviceId: currentDeviceId,
       recipientUserId: recipientUserId,
       recipientDeviceId: recipientDeviceId,
-      body: plaintext,
+      body: resolvedBody,
       direction: MessageDirection.outgoing,
       transportState: transportState,
       olmMessageType: 0,
       createdAt: now,
+      attachment: resolvedAttachment,
+      location: resolvedLocation,
     );
 
     // 1. Store sensitive plaintext body in platform-encrypted storage
     final bodyKey = _secBodyKey(currentUserId, localId);
-    await _secure.write(key: bodyKey, value: plaintext);
+    await _secure.write(key: bodyKey, value: resolvedBody);
     await _trackKey(currentUserId, bodyKey);
 
     // 2. Store non-sensitive metadata in SharedPreferences

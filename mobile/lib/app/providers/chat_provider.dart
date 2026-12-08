@@ -1342,8 +1342,10 @@ class ChatProvider extends ChangeNotifier {
       'location': location.toJson(),
     });
 
+    final latCode = (location.latitude.abs() * 10000).round();
+    final lngCode = (location.longitude.abs() * 10000).round();
     final clientMessageId =
-        'loc_${DateTime.now().millisecondsSinceEpoch}_${location.latitude.abs().toStringAsFixed(2)}_${location.longitude.abs().toStringAsFixed(2)}';
+        'loc_${DateTime.now().millisecondsSinceEpoch}_${latCode}_$lngCode';
 
     // 2. Dispatch via standard Olm or Megolm E2EE transport
     if (recipientDeviceId == 'group') {

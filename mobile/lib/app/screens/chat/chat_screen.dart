@@ -15,9 +15,11 @@ import '../../models/photographer_profile.dart';
 import '../../models/quoted_message_reference.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/chat_provider.dart';
+import '../../services/encrypted_location_service.dart';
 import '../../services/photographer_service.dart';
 import '../../theme/app_colors.dart';
 import '../../utils/app_snackbar.dart';
+import '../../utils/google_maps_location_parser.dart';
 import '../../utils/image_compression.dart';
 import '../../utils/launcher_utils.dart';
 import 'conversation_list_screen.dart' show ChatInitialsAvatar;
@@ -119,18 +121,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   final _picker = ImagePicker();
   bool _isPickingAttachment = false;
-  bool _isAcquiringLocation = false;
 
-  Future<void> _shareCurrentLocation() async {
-    if (_isSending || _isAcquiringLocation) return;
-    setState(() => _isAcquiringLocation = true);
-
+  Future<void> _sendSelectedLocation(EncryptedLocation location) async {
+    if (_isSending) return;
+    setState(() => _isSending = true);
     try {
       final chat = context.read<ChatProvider>();
-      final location = await chat.locationService.getCurrentLocation();
-      if (!mounted) return;
-
-      setState(() => _isSending = true);
       await chat.sendLocation(
         conversationId: widget.conversation.conversationId,
         recipientUserId: widget.conversation.remoteUserId,
@@ -140,20 +136,34 @@ class _ChatScreenState extends State<ChatScreen> {
       _scrollToBottom();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to share location: $e'),
-            backgroundColor: const Color(0xFFEF4444),
-          ),
-        );
+        AppSnackBar.error(context, 'Could not send location. Please try again.');
       }
     } finally {
       if (mounted) {
-        setState(() {
-          _isAcquiringLocation = false;
-          _isSending = false;
-        });
+        setState(() => _isSending = false);
       }
+    }
+  }
+
+  Future<void> _openLocationPicker() async {
+    final chat = context.read<ChatProvider>();
+    final token = context.read<AuthProvider>().token ?? '';
+
+    final selected = await showModalBottomSheet<EncryptedLocation>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: context.isDark ? AppColors.glassCardDark : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) => _ShareLocationSheet(
+        locationService: chat.locationService,
+        token: token,
+      ),
+    );
+
+    if (selected != null && mounted) {
+      await _sendSelectedLocation(selected);
     }
   }
 
@@ -274,10 +284,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: Icon(Icons.location_on_rounded, color: Colors.white, size: 20),
                 ),
                 title: Text('Share Location', style: GoogleFonts.outfit(color: ctx.textMain)),
-                subtitle: Text('Send your current GPS coordinates', style: GoogleFonts.outfit(fontSize: 12, color: ctx.textMuted)),
+                subtitle: Text('Current GPS or custom Google Maps location', style: GoogleFonts.outfit(fontSize: 12, color: ctx.textMuted)),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _shareCurrentLocation();
+                  _openLocationPicker();
                 },
               ),
             ],
@@ -2549,5 +2559,438 @@ class _ContactProfileSheet extends StatelessWidget {
       );
     }
     return tile;
+  }
+}
+
+class _ShareLocationSheet extends StatefulWidget {
+  const _ShareLocationSheet({
+    required this.locationService,
+    required this.token,
+  });
+
+  final EncryptedLocationService locationService;
+  final String token;
+
+  @override
+  State<_ShareLocationSheet> createState() => _ShareLocationSheetState();
+}
+
+class _ShareLocationSheetState extends State<_ShareLocationSheet> {
+  final _searchCtrl = TextEditingController();
+  final _mapsParser = GoogleMapsLocationParser();
+  Timer? _debounce;
+
+  bool _loadingCurrent = false;
+  bool _searching = false;
+  String? _gpsNotice;
+  bool _showLocationSettingsBtn = false;
+  bool _showAppSettingsBtn = false;
+  List<ChatPlaceSuggestion> _results = [];
+
+  @override
+  void dispose() {
+    _debounce?.cancel();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _useCurrentLocation() async {
+    if (_loadingCurrent) return;
+    setState(() {
+      _loadingCurrent = true;
+      _gpsNotice = null;
+      _showLocationSettingsBtn = false;
+      _showAppSettingsBtn = false;
+    });
+
+    try {
+      final loc = await widget.locationService.getCurrentLocation();
+      final address = await widget.locationService.reverseGeocode(
+        loc.latitude,
+        loc.longitude,
+        token: widget.token,
+      );
+      if (!mounted) return;
+      Navigator.pop(
+        context,
+        loc.copyWith(label: address ?? 'Current Location'),
+      );
+    } on LocationServiceDisabledException {
+      if (!mounted) return;
+      setState(() {
+        _gpsNotice =
+            'Your GPS / Location is turned off. Please turn on Location to share your current location, or search a custom location below.';
+        _showLocationSettingsBtn = true;
+      });
+    } on LocationPermissionPermanentlyDeniedException {
+      if (!mounted) return;
+      setState(() {
+        _gpsNotice =
+            'Location permission is disabled for Clients Hub. Open App Settings to allow location access, or search a custom location below.';
+        _showAppSettingsBtn = true;
+      });
+    } on LocationPermissionDeniedException {
+      if (!mounted) return;
+      setState(() {
+        _gpsNotice =
+            'Location permission was denied. Allow location access or search a custom location below.';
+      });
+    } on TimeoutException {
+      if (!mounted) return;
+      setState(() {
+        _gpsNotice =
+            'Could not get a GPS fix right now. Make sure GPS is on or search a custom location below.';
+        _showLocationSettingsBtn = true;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _gpsNotice =
+            'Unable to get your current GPS location. Please check your GPS or search a custom location below.';
+        _showLocationSettingsBtn = true;
+      });
+    } finally {
+      if (mounted) setState(() => _loadingCurrent = false);
+    }
+  }
+
+  void _onSearchChanged(String value) {
+    _debounce?.cancel();
+    final trimmed = value.trim();
+    if (trimmed.length < 2) {
+      setState(() {
+        _results = [];
+        _searching = false;
+      });
+      return;
+    }
+
+    _debounce = Timer(const Duration(milliseconds: 350), () async {
+      if (!mounted) return;
+      setState(() => _searching = true);
+
+      try {
+        // 1. Check if user pasted a Google Maps link or raw coordinates
+        if (GoogleMapsLocationParser.isGoogleMapsUrlOrCoords(trimmed)) {
+          final parsed = await _mapsParser.parseAsync(trimmed);
+          if (parsed != null && mounted) {
+            final label = parsed.placeName?.isNotEmpty == true
+                ? parsed.placeName!
+                : 'Google Maps Pin';
+            final addr = await widget.locationService.reverseGeocode(
+                  parsed.latitude,
+                  parsed.longitude,
+                  token: widget.token,
+                ) ??
+                '${parsed.latitude.toStringAsFixed(5)}, ${parsed.longitude.toStringAsFixed(5)}';
+            if (!mounted) return;
+            setState(() {
+              _results = [
+                ChatPlaceSuggestion(
+                  name: label,
+                  address: addr,
+                  latitude: parsed.latitude,
+                  longitude: parsed.longitude,
+                ),
+              ];
+              _searching = false;
+            });
+            return;
+          }
+        }
+
+        // 2. Search Google Maps Places API via backend
+        final places = await widget.locationService.searchPlaces(
+          trimmed,
+          token: widget.token,
+        );
+        if (!mounted) return;
+        setState(() {
+          _results = places;
+          _searching = false;
+        });
+      } catch (_) {
+        if (mounted) setState(() => _searching = false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = context.isDark;
+    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(16, 12, 16, bottomInset + 18),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: Colors.grey.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Text(
+            'Share Location',
+            style: GoogleFonts.outfit(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: context.textMain,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Send your current GPS location or search any custom place on Google Maps',
+            style: GoogleFonts.outfit(
+              fontSize: 12.5,
+              color: context.textMuted,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Material(
+            color: AppColors.sky.withValues(alpha: isDark ? 0.16 : 0.1),
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              onTap: _loadingCurrent ? null : _useCurrentLocation,
+              borderRadius: BorderRadius.circular(14),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 20,
+                      backgroundColor: AppColors.sky,
+                      child: _loadingCurrent
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(
+                              Icons.my_location_rounded,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _loadingCurrent
+                                ? 'Getting your location...'
+                                : 'Send your current location',
+                            style: GoogleFonts.outfit(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                              color: context.textMain,
+                            ),
+                          ),
+                          Text(
+                            'Uses GPS & Google Maps address',
+                            style: GoogleFonts.outfit(
+                              fontSize: 12,
+                              color: context.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Icon(
+                      Icons.chevron_right_rounded,
+                      color: context.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (_gpsNotice != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF59E0B).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.45),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.location_off_rounded,
+                        size: 18,
+                        color: Color(0xFFF59E0B),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _gpsNotice!,
+                          style: GoogleFonts.outfit(
+                            fontSize: 12.5,
+                            color: context.textMain,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_showLocationSettingsBtn || _showAppSettingsBtn) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () {
+                          if (_showLocationSettingsBtn) {
+                            widget.locationService.openLocationSettings();
+                          } else {
+                            widget.locationService.openAppSettings();
+                          }
+                        },
+                        icon: const Icon(Icons.settings_rounded, size: 16),
+                        label: Text(
+                          _showLocationSettingsBtn
+                              ? 'Turn On GPS'
+                              : 'Open App Settings',
+                          style: GoogleFonts.outfit(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 14),
+          TextField(
+            controller: _searchCtrl,
+            onChanged: _onSearchChanged,
+            style: GoogleFonts.outfit(color: context.textMain, fontSize: 14),
+            decoration: InputDecoration(
+              hintText: 'Search custom place or paste Google Maps link...',
+              hintStyle: GoogleFonts.outfit(
+                color: context.textMuted,
+                fontSize: 13.5,
+              ),
+              prefixIcon: Icon(Icons.search_rounded, color: context.textMuted),
+              suffixIcon: _searching
+                  ? const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  : (_searchCtrl.text.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            _onSearchChanged('');
+                          },
+                        )
+                      : null),
+              filled: true,
+              fillColor: isDark
+                  ? AppColors.glassInnerDark
+                  : AppColors.lightInputFill,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: 12,
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+          if (_results.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 240),
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: _results.length,
+                separatorBuilder: (_, _) => Divider(
+                  height: 1,
+                  color: context.textMuted.withValues(alpha: 0.15),
+                ),
+                itemBuilder: (ctx, i) {
+                  final place = _results[i];
+                  return ListTile(
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    leading: const CircleAvatar(
+                      radius: 17,
+                      backgroundColor: Color(0xFFF59E0B),
+                      child: Icon(
+                        Icons.place_rounded,
+                        color: Colors.white,
+                        size: 18,
+                      ),
+                    ),
+                    title: Text(
+                      place.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.outfit(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                        color: context.textMain,
+                      ),
+                    ),
+                    subtitle: place.address.isNotEmpty
+                        ? Text(
+                            place.address,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.outfit(
+                              fontSize: 11.5,
+                              color: context.textMuted,
+                            ),
+                          )
+                        : null,
+                    onTap: () {
+                      final label = place.address.isNotEmpty &&
+                              place.address != place.name
+                          ? '${place.name} • ${place.address}'
+                          : place.name;
+                      Navigator.pop(
+                        context,
+                        EncryptedLocation(
+                          latitude: place.latitude,
+                          longitude: place.longitude,
+                          timestamp: DateTime.now().toUtc(),
+                          label: label,
+                        ),
+                      );
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }

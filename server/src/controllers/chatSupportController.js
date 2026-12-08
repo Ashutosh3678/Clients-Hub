@@ -70,14 +70,15 @@ async function uploadMedia(req, res) {
     return res.status(400).json({ success: false, message: 'Attach the encrypted file as "ciphertext".' });
   }
 
-  const opaqueName = `enc_${randomBytes(16).toString('hex')}.bin`;
+  const opaqueId = `enc_${randomBytes(16).toString('hex')}`;
+  const opaqueName = `${opaqueId}.bin`;
 
   try {
     if (cloudinaryConfigured()) {
       const result = await uploadToCloudinary(req.file.path, {
         folder: `lumen_studio/chat_media/${req.userId}`,
         resource_type: 'raw',
-        public_id: opaqueName,
+        public_id: opaqueId,
         transformation: undefined,
       });
       return res.status(201).json({ success: true, url: result.secure_url });
@@ -211,6 +212,114 @@ async function unregisterPushToken(req, res) {
   return res.json({ success: true });
 }
 
+/**
+ * GET /api/chat/places/search?q=...&lat=...&lng=...
+ * Searches places via Google Places Text Search API (using GOOGLE_MAPS_API_KEY)
+ * with Photon OSM fallback if the key is not configured.
+ */
+async function searchPlaces(req, res) {
+  const query = shortString(req.query?.q, 200);
+  if (query.length < 2) {
+    return res.json({ success: true, places: [] });
+  }
+
+  const lat = Number(req.query?.lat);
+  const lng = Number(req.query?.lng);
+  const hasCoords = Number.isFinite(lat) && Number.isFinite(lng);
+  const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+
+  if (apiKey) {
+    try {
+      const params = new URLSearchParams({
+        query,
+        key: apiKey,
+      });
+      if (hasCoords) {
+        params.set('location', `${lat},${lng}`);
+        params.set('radius', '50000');
+      }
+      const url = `https://maps.googleapis.com/maps/api/place/textsearch/json?${params.toString()}`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data.results) && data.results.length > 0) {
+          const places = data.results.slice(0, 8).map((item) => ({
+            name: item.name || item.formatted_address || query,
+            address: item.formatted_address || item.name || '',
+            latitude: item.geometry?.location?.lat,
+            longitude: item.geometry?.location?.lng,
+          })).filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude));
+          return res.json({ success: true, source: 'google_maps', places });
+        }
+      }
+    } catch (err) {
+      logger.warn('Google Places search failed, falling back', { error: err.message });
+    }
+  }
+
+  // Fallback to Photon OSM
+  try {
+    const base = process.env.PHOTON_API_URL || 'https://photon.komoot.io/api';
+    let url = `${base}/?q=${encodeURIComponent(query)}&limit=6`;
+    if (hasCoords) url += `&lat=${lat}&lon=${lng}`;
+    const resp = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (resp.ok) {
+      const data = await resp.json();
+      const features = Array.isArray(data.features) ? data.features : [];
+      const places = features.map((f) => {
+        const coords = f.geometry?.coordinates || [0, 0];
+        const props = f.properties || {};
+        const parts = [props.name, props.street, props.locality || props.district, props.city, props.state]
+          .filter(Boolean);
+        return {
+          name: props.name || parts[0] || query,
+          address: parts.join(', '),
+          latitude: Number(coords[1]),
+          longitude: Number(coords[0]),
+        };
+      }).filter((p) => Number.isFinite(p.latitude) && Number.isFinite(p.longitude) && p.latitude !== 0);
+      return res.json({ success: true, source: 'photon', places });
+    }
+  } catch (_) {}
+
+  return res.json({ success: true, places: [] });
+}
+
+/**
+ * GET /api/chat/places/reverse?lat=...&lng=...
+ * Resolves GPS coordinates to a human-readable address via Google Geocoding API.
+ */
+async function reverseGeocode(req, res) {
+  const lat = Number(req.query?.lat);
+  const lng = Number(req.query?.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    return res.status(400).json({ success: false, message: 'Valid lat and lng are required.' });
+  }
+
+  const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+  if (apiKey) {
+    try {
+      const url = `https://maps.googleapis.com/maps/api/geocode/json?latlng=${lat},${lng}&key=${apiKey}`;
+      const resp = await fetch(url, { signal: AbortSignal.timeout(6000) });
+      if (resp.ok) {
+        const data = await resp.json();
+        const first = Array.isArray(data.results) ? data.results[0] : null;
+        if (first?.formatted_address) {
+          return res.json({
+            success: true,
+            source: 'google_maps',
+            address: first.formatted_address,
+          });
+        }
+      }
+    } catch (err) {
+      logger.warn('Google reverse geocode failed', { error: err.message });
+    }
+  }
+
+  return res.json({ success: true, source: 'coordinates', address: null });
+}
+
 module.exports = {
   listPendingMessages,
   uploadMedia,
@@ -218,4 +327,6 @@ module.exports = {
   submitReport,
   registerPushToken,
   unregisterPushToken,
+  searchPlaces,
+  reverseGeocode,
 };
